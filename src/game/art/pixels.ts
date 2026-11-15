@@ -407,7 +407,7 @@ export function drawTileset(): HTMLCanvasElement {
 
 // ------------------------------------------------------------------ avatars
 
-const OUTFIT: Record<Role, { top: string; topDark: string; bottom: string; aodai: string; aodaiDark: string }> = {
+export const OUTFIT: Record<Role, { top: string; topDark: string; bottom: string; aodai: string; aodaiDark: string }> = {
   satyam: { top: PAL.eveningLight, topDark: PAL.evening, bottom: '#3A3442', aodai: PAL.amber, aodaiDark: PAL.amberDark },
   ut: { top: PAL.coral, topDark: PAL.coralDark, bottom: PAL.coffee, aodai: PAL.lavender, aodaiDark: PAL.lavenderDark },
 }

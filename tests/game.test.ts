@@ -310,3 +310,24 @@ describe('this gift has its own identity', () => {
     }
   })
 })
+
+describe('3D sky and weather', async () => {
+  const { skyAt, rainyDay } = await import('../src/game3d/sky')
+  it('is night at midnight, day at noon, and blends smoothly in between', () => {
+    expect(skyAt(0).night).toBe(1)
+    expect(skyAt(12).night).toBe(0)
+    expect(skyAt(12).sky).toBe('#bfd8ea')
+    const dusk = skyAt(20.25).night
+    expect(dusk).toBeGreaterThan(0.6)
+    expect(dusk).toBeLessThan(1)
+    expect(skyAt(24)).toEqual(skyAt(0))
+    expect(skyAt(-1)).toEqual(skyAt(23))
+  })
+  it('rains on roughly one day in four, the same answer for the same date', () => {
+    let wet = 0
+    for (let d = 0; d < 365; d++) if (rainyDay(new Date(2026, 0, 1 + d))) wet++
+    expect(wet).toBeGreaterThan(50)
+    expect(wet).toBeLessThan(140)
+    expect(rainyDay(new Date(2026, 10, 16, 1))).toBe(rainyDay(new Date(2026, 10, 16, 23)))
+  })
+})

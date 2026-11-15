@@ -18,6 +18,9 @@ interface LocalCard {
   at: number
 }
 
+/** Marks a postcard written together: the other person's first reply is its second half. */
+const TOGETHER = '✍️ '
+
 const localKey = (uid: string) => `ut-oi.just-for-me.${uid}`
 function loadLocal(uid: string): LocalCard[] {
   try {
@@ -70,6 +73,7 @@ export function PostcardStudio({ onClose, startTab = 'compose' }: { onClose: () 
   const [shared, setShared] = useState(true)
   const [busy, setBusy] = useState(false)
   const [secret, setSecret] = useState(false)
+  const [together, setTogether] = useState(false)
   const [local, setLocal] = useState<LocalCard[]>(() => (user ? loadLocal(user.uid) : []))
   const [editing, setEditing] = useState<Postcard | null>(null)
 
@@ -101,7 +105,9 @@ export function PostcardStudio({ onClose, startTab = 'compose' }: { onClose: () 
       setTab('album')
       return
     }
-    const write = backend.addPostcard(user.uid, { kind: 'postcard', backgroundId: bg, text: text.trim(), stickerIds: stickers })
+    // "Write it together": the other person's first reply becomes the second half of the card.
+    const body = together ? TOGETHER + text.trim().slice(0, LIMITS.postcardText - TOGETHER.length) : text.trim()
+    const write = backend.addPostcard(user.uid, { kind: 'postcard', backgroundId: bg, text: body, stickerIds: stickers })
     if (!navigator.onLine) {
       // Firestore queues offline writes; the album marks it "sending…" until the server confirms.
       write.catch((e) => toast(`Not sent: ${friendlyError(e)}`, 'error'))
@@ -227,6 +233,12 @@ export function PostcardStudio({ onClose, startTab = 'compose' }: { onClose: () 
               <input type="radio" checked={!shared} onChange={() => setShared(false)} /> Just for me <span className="fine">(stays on this device, never uploaded)</span>
             </label>
           </fieldset>
+          {shared && (
+            <label className="toggle">
+              <input type="checkbox" checked={together} onChange={(e) => setTogether(e.target.checked)} /> ✍️ Write it together{' '}
+              <span className="fine">— you write the first half, {nameOf(role === 'ut' ? 'satyam' : 'ut')} adds the second half when they like</span>
+            </label>
+          )}
           <p className="preview-label">Preview</p>
           <CardView bg={bg} text={text} stickers={stickers} interactive onEgg={(egg) => void unlock({ egg })} />
           <button className="btn btn-primary btn-big" disabled={busy || (!text.trim() && stickers.length === 0)} onClick={() => void send()}>
@@ -238,12 +250,22 @@ export function PostcardStudio({ onClose, startTab = 'compose' }: { onClose: () 
           {album.length === 0 && local.length === 0 && <p className="empty">The album is empty — the first postcard can be anything at all.</p>}
           {album.map((p) => {
             const mine = p.authorUid === user.uid
+            const cardReplies = replies.filter((r) => r.postId === p.id)
+            const isTogether = p.kind === 'postcard' && p.text.startsWith(TOGETHER)
+            const half = isTogether ? cardReplies.find((r) => r.authorUid !== p.authorUid) : undefined
+            const partnerName = players.find((x) => x.uid !== user.uid)?.displayName ?? nameOf(role === 'ut' ? 'satyam' : 'ut')
+            const blank = mine ? `✍️ ${partnerName}’s half is still blank — no rush.` : '✍️ Your half is waiting for you.'
+            const shownText = isTogether
+              ? `${authorName(p.authorUid)}: ${p.text.slice(TOGETHER.length)}\n\n${half ? `${authorName(half.authorUid)}: ${half.text}` : blank}`
+              : p.kind === 'phrase'
+                ? `Teach me one thing · ${p.text}`
+                : p.text
             return (
               <article key={p.id} className={`album-card ${p.kind}`}>
                 {editing?.id === p.id ? (
                   <EditCard card={p} onDone={() => setEditing(null)} />
                 ) : (
-                  <CardView bg={p.backgroundId} text={p.kind === 'phrase' ? `Teach me one thing · ${p.text}` : p.text} stickers={p.stickerIds} />
+                  <CardView bg={p.backgroundId} text={shownText} stickers={p.stickerIds} />
                 )}
                 <footer>
                   <span className="by">
@@ -263,7 +285,13 @@ export function PostcardStudio({ onClose, startTab = 'compose' }: { onClose: () 
                       )
                     })}
                   </span>
-                  <Replies postId={p.id} list={replies.filter((r) => r.postId === p.id)} disabled={Boolean(extrasError) || p.pending} authorName={authorName} />
+                  <Replies
+                    postId={p.id}
+                    list={cardReplies.filter((r) => r !== half)}
+                    disabled={Boolean(extrasError) || p.pending}
+                    authorName={authorName}
+                    writeHalf={isTogether && !half && !mine}
+                  />
                   {mine && editing?.id !== p.id && (
                     <span className="row">
                       {p.kind !== 'echo' && (
@@ -303,7 +331,19 @@ export function PostcardStudio({ onClose, startTab = 'compose' }: { onClose: () 
 }
 
 /** Short replies pinned beneath a postcard. Each person can delete only their own. */
-function Replies({ postId, list, disabled, authorName }: { postId: string; list: Reply[]; disabled: boolean; authorName: (uid: string) => string }) {
+function Replies({
+  postId,
+  list,
+  disabled,
+  authorName,
+  writeHalf = false,
+}: {
+  postId: string
+  list: Reply[]
+  disabled: boolean
+  authorName: (uid: string) => string
+  writeHalf?: boolean
+}) {
   const { backend, user } = useWorld()
   const { toast, play } = useSettings()
   const [open, setOpen] = useState(false)
@@ -348,7 +388,7 @@ function Replies({ postId, list, disabled, authorName }: { postId: string; list:
             void send()
           }}
         >
-          <input value={text} maxLength={MOMENT_LIMITS.postcardReply} onChange={(e) => setText(e.target.value)} placeholder="A short reply…" aria-label="Reply" autoFocus />
+          <input value={text} maxLength={MOMENT_LIMITS.postcardReply} onChange={(e) => setText(e.target.value)} placeholder={writeHalf ? 'Your half of the postcard…' : 'A short reply…'} aria-label={writeHalf ? 'Your half' : 'Reply'} autoFocus />
           <button className="btn btn-small btn-primary" disabled={busy || !text.trim()}>
             Send
           </button>
@@ -359,7 +399,7 @@ function Replies({ postId, list, disabled, authorName }: { postId: string; list:
       ) : (
         !disabled && (
           <button className="btn btn-small btn-ghost" onClick={() => setOpen(true)}>
-            Reply
+            {writeHalf ? '✍️ Write your half' : 'Reply'}
           </button>
         )
       )}

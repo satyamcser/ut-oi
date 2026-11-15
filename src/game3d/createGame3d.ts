@@ -8,10 +8,12 @@
 import * as THREE from 'three'
 import type { PieceId, Role, ZoneId } from '../content/ids'
 import type { AvatarConfig } from '../models/types'
-import { makeAvatarSheet, makeCatSheet, makeSimbaSheet, T } from '../game/art/pixels'
+import { T } from '../game/art/pixels'
 import { bus, typingInForm } from '../game/bus'
 import { buildHanoiMap, type HanoiMap, type SpotDef } from '../game/map/hanoiMap'
 import { facingOf, findPath, type Pt } from '../game/systems/movement'
+import { Cat, disposeFigureMaterials, Husky, Person } from './figures'
+import { rainyDay, skyAt } from './sky'
 
 export interface Game3DData {
   avatar: AvatarConfig
@@ -30,8 +32,6 @@ export interface Game3D {
 
 const SPEED = 4.2 // tiles per second
 const REACH = 1.4 // tiles
-const WALK_FRAMES: Record<number, number[]> = { 0: [1, 0, 2, 0], 1: [4, 3, 5, 3], 2: [7, 6, 8, 6], 3: [7, 6, 8, 6] }
-const IDLE = [0, 3, 6, 6]
 
 const C = {
   grass: '#779A7A',
@@ -55,15 +55,6 @@ const C = {
 }
 
 // ------------------------------------------------------------------ small helpers
-
-function pixelTexture(canvas: HTMLCanvasElement): THREE.CanvasTexture {
-  const t = new THREE.CanvasTexture(canvas)
-  t.magFilter = THREE.NearestFilter
-  t.minFilter = THREE.NearestFilter
-  t.generateMipmaps = false
-  t.colorSpace = THREE.SRGBColorSpace
-  return t
-}
 
 function textSprite(text: string, size = 28, color = '#FFF8E8'): THREE.Sprite {
   const ascii = /^[\x20-\x7E]+$/.test(text)
@@ -90,74 +81,6 @@ function textSprite(text: string, size = 28, color = '#FFF8E8'): THREE.Sprite {
   return s
 }
 
-/** A pixel-art character (avatar / pet) standing in the 3D world, always facing the camera. */
-class Billboard {
-  sprite: THREE.Sprite
-  shadow: THREE.Mesh
-  private tex: THREE.CanvasTexture
-  private frames: number
-  x = 0
-  z = 0
-  facing = 0
-  walking = false
-  private t = 0
-
-  constructor(scene: THREE.Scene, sheet: HTMLCanvasElement, frames: number, w: number, h: number, shadowGeo: THREE.CircleGeometry, shadowMat: THREE.Material) {
-    this.frames = frames
-    this.tex = pixelTexture(sheet)
-    this.tex.repeat.set(1 / frames, 1)
-    this.sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.tex, transparent: true, alphaTest: 0.5 }))
-    this.sprite.scale.set(w, h, 1)
-    this.sprite.center.set(0.5, 0)
-    this.shadow = new THREE.Mesh(shadowGeo, shadowMat)
-    this.shadow.rotation.x = -Math.PI / 2
-    this.shadow.scale.setScalar(w * 0.45)
-    scene.add(this.sprite, this.shadow)
-  }
-
-  setSheet(sheet: HTMLCanvasElement) {
-    this.tex.image = sheet
-    this.tex.needsUpdate = true
-  }
-
-  setFrame(f: number, flip: boolean) {
-    if (flip) {
-      this.tex.repeat.x = -1 / this.frames
-      this.tex.offset.x = (f + 1) / this.frames
-    } else {
-      this.tex.repeat.x = 1 / this.frames
-      this.tex.offset.x = f / this.frames
-    }
-  }
-
-  place(x: number, z: number) {
-    this.x = x
-    this.z = z
-    this.sprite.position.set(x, 0, z)
-    this.shadow.position.set(x, 0.02, z)
-  }
-
-  /** Avatars: 4 facings × walk cycle. */
-  animateAvatar(dt: number) {
-    this.t += dt
-    if (this.walking) {
-      const seq = WALK_FRAMES[this.facing]
-      this.setFrame(seq[Math.floor(this.t * 8) % seq.length], this.facing === 3)
-    } else this.setFrame(IDLE[this.facing], this.facing === 3)
-  }
-
-  setVisible(v: boolean) {
-    this.sprite.visible = v
-    this.shadow.visible = v
-  }
-
-  dispose(scene: THREE.Scene) {
-    scene.remove(this.sprite, this.shadow)
-    this.tex.dispose()
-    ;(this.sprite.material as THREE.Material).dispose()
-  }
-}
-
 // ------------------------------------------------------------------ the game
 
 export function createGame3d(host: HTMLElement, data: Game3DData): Game3D {
@@ -182,7 +105,8 @@ export function createGame3d(host: HTMLElement, data: Game3DData): Game3D {
   scene.fog = new THREE.Fog(sky, 20, 42)
 
   const camera = new THREE.PerspectiveCamera(40, (host.clientWidth || 360) / (host.clientHeight || 640), 0.1, 120)
-  scene.add(new THREE.HemisphereLight('#FCE3D0', '#3E4A78', 1.25))
+  const hemi = new THREE.HemisphereLight('#FCE3D0', '#3E4A78', 1.25)
+  scene.add(hemi)
   const sun = new THREE.DirectionalLight('#FFD9A8', 1.6)
   sun.castShadow = true
   sun.shadow.mapSize.set(1024, 1024)
@@ -503,14 +427,12 @@ export function createGame3d(host: HTMLElement, data: Game3DData): Game3D {
     scene.add(sp)
   }
 
-  // ---- characters
-  const shadowGeo = track(new THREE.CircleGeometry(1, 20))
-  const shadowMat = track(new THREE.MeshBasicMaterial({ color: '#2B2230', transparent: true, opacity: 0.28, depthWrite: false }))
-  const player = new Billboard(scene, makeAvatarSheet(data.avatar, data.role), 9, 1.0, 1.5, shadowGeo, shadowMat)
+  // ---- characters (low-poly 3D, built from the avatar choices)
+  const player = new Person(scene, data.avatar, data.role)
   player.place(map.start.x + 0.5, map.start.y + 0.75)
   player.facing = 1
 
-  let other: Billboard | null = null
+  let other: Person | null = null
   let otherRole: Role | null = null
   let live = false
   let otherTarget: { x: number; z: number } | null = null
@@ -522,18 +444,17 @@ export function createGame3d(host: HTMLElement, data: Game3DData): Game3D {
     live = false
     otherTarget = null
     if (!o) return
-    other = new Billboard(scene, makeAvatarSheet(o.cfg, o.role), 9, 1.0, 1.5, shadowGeo, shadowMat)
+    other = new Person(scene, o.cfg, o.role)
     otherRole = o.role
     const s = map.npcSpot[o.role]
     other.place(s.x + 0.5, s.y + 0.75)
   }
   placeOther(data.other)
 
-  const simba = new Billboard(scene, makeSimbaSheet(), 3, 1.0, 0.78, shadowGeo, shadowMat)
+  const simba = new Husky(scene)
   simba.place(23.5, 22.75)
-  const cat = new Billboard(scene, makeCatSheet(), 2, 0.95, 0.65, shadowGeo, shadowMat)
+  const cat = new Cat(scene)
   cat.place(map.catSpot.x + 0.5, map.catSpot.y + 0.75)
-  cat.setFrame(0, false)
 
   // postcard pieces: small spinning sparkles
   const sparkleGeo = track(new THREE.OctahedronGeometry(0.16, 0))
@@ -549,6 +470,71 @@ export function createGame3d(host: HTMLElement, data: Game3DData): Game3D {
     }
   const hidePieces = (found: PieceId[]) => sparkles.forEach((m, p) => (m.visible = !found.includes(p)))
   hidePieces(data.pieces)
+
+  // ---- time of day (device clock) and gentle weather (same for both of you: picked by date)
+  const glowTex = (() => {
+    const c = document.createElement('canvas')
+    c.width = c.height = 64
+    const g = c.getContext('2d')!
+    const r = g.createRadialGradient(32, 32, 0, 32, 32, 32)
+    r.addColorStop(0, 'rgba(255,220,150,0.9)')
+    r.addColorStop(1, 'rgba(255,200,120,0)')
+    g.fillStyle = r
+    g.fillRect(0, 0, 64, 64)
+    return track(new THREE.CanvasTexture(c))
+  })()
+  const haloMat = track(new THREE.SpriteMaterial({ map: glowTex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0 }))
+  for (const p of [...glows.map((g) => ({ x: g.x, y: g.y, z: g.z })), ...hanging.map((h) => ({ x: h.x, y: 2.55, z: h.y + 0.2 }))]) {
+    const halo = new THREE.Sprite(haloMat)
+    halo.position.set(p.x, p.y, p.z)
+    halo.scale.setScalar(1.6)
+    scene.add(halo)
+  }
+  const starGeo = track(new THREE.BufferGeometry())
+  const starPos: number[] = []
+  for (let i = 0; i < 260; i++) starPos.push(Math.random() * (W + 40) - 20, 18 + Math.random() * 10, Math.random() * (H + 40) - 30)
+  starGeo.setAttribute('position', new THREE.Float32BufferAttribute(starPos, 3))
+  const starMat = track(new THREE.PointsMaterial({ color: '#FFF8E8', size: 0.12, transparent: true, opacity: 0, fog: false }))
+  scene.add(new THREE.Points(starGeo, starMat))
+
+  let raining = rainyDay(new Date())
+  const DROPS = 700
+  const rainGeo = track(new THREE.BufferGeometry())
+  const rainPos = new Float32Array(DROPS * 6)
+  rainGeo.setAttribute('position', new THREE.BufferAttribute(rainPos, 3))
+  const rainMat = track(new THREE.LineBasicMaterial({ color: '#C9D6EE', transparent: true, opacity: 0.55 }))
+  const rain = new THREE.LineSegments(rainGeo, rainMat)
+  rain.frustumCulled = false
+  scene.add(rain)
+  const drop = (i: number, cx: number, cz: number, anyHeight: boolean) => {
+    const x = cx + (Math.random() - 0.5) * 26
+    const z = cz + (Math.random() - 0.5) * 26
+    const y = anyHeight ? Math.random() * 12 : 10 + Math.random() * 2
+    rainPos.set([x, y, z, x - 0.04, y + 0.45, z], i * 6)
+  }
+  for (let i = 0; i < DROPS; i++) drop(i, map.start.x, map.start.y, true)
+
+  let hourOverride: number | null = null
+  const applySky = () => {
+    const now = new Date()
+    const hour = hourOverride ?? now.getHours() + now.getMinutes() / 60
+    const k = skyAt(hour)
+    const skyCol = new THREE.Color(k.sky)
+    if (raining) skyCol.lerp(new THREE.Color('#8D96A8'), 0.45)
+    scene.background = skyCol
+    ;(scene.fog as THREE.Fog).color.copy(skyCol)
+    hemi.color.set(k.hemiSky)
+    hemi.groundColor.set(k.hemiGround)
+    hemi.intensity = k.hemi * (raining ? 0.85 : 1)
+    sun.color.set(k.sun)
+    sun.intensity = k.sunI * (raining ? 0.45 : 1)
+    haloMat.opacity = 0.12 + k.night * 0.75
+    starMat.opacity = raining ? 0 : k.night * 0.9
+    rain.visible = raining && !reduced
+    winMat.color.setScalar(0.75 + k.night * 0.25)
+  }
+  applySky()
+  let skyAtClock = 0
 
   // first-visit guide over the café door
   let guide: THREE.Mesh | null = null
@@ -643,7 +629,10 @@ export function createGame3d(host: HTMLElement, data: Game3DData): Game3D {
   const interact = (id: string) => {
     if (paused) return
     if (id === 'cat') catOpenUntil = clock + 1.3
-    else if (id === 'simba') simbaSpin = 0.8
+    else if (id === 'simba') {
+      simbaSpin = 0.9
+      simba.doSpin()
+    }
     else if (id === 'bell') {
       bellRings = (bellRings + 1) % 3
       floatText(8.5, 7, bellRings === 0 ? 'DING DING DING!' : 'Ding!', 2.4)
@@ -677,10 +666,12 @@ export function createGame3d(host: HTMLElement, data: Game3DData): Game3D {
     ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1)
     ray.setFromCamera(ndc, camera)
     // prefer a character sprite under the finger
-    const sprites = [simba.sprite, ...(other && live ? [other.sprite] : [])]
-    const sh = ray.intersectObjects(sprites, false)[0]
+    const targets = [simba.group, ...(other && live ? [other.group] : [])]
+    const sh = ray.intersectObjects(targets, true)[0]
     if (sh) {
-      const id = sh.object === simba.sprite ? 'simba' : 'other'
+      let o: THREE.Object3D | null = sh.object
+      while (o && o !== simba.group) o = o.parent
+      const id = o === simba.group ? 'simba' : 'other'
       const s = id === 'simba' ? simba : other!
       walkTo({ x: Math.floor(s.x), y: Math.floor(s.z - 0.2) }, () => interact(id))
       return
@@ -704,7 +695,7 @@ export function createGame3d(host: HTMLElement, data: Game3DData): Game3D {
       if (p) stop()
     }),
     bus.on('reduced', (r) => (reduced = r)),
-    bus.on('avatar', ({ cfg, role }) => player.setSheet(makeAvatarSheet(cfg, role))),
+    bus.on('avatar', ({ cfg, role }) => player.setAvatar(cfg, role)),
     bus.on('other', (o) => placeOther(o)),
     bus.on('pieces', hidePieces),
     bus.on('goto', (zone: ZoneId) => {
@@ -870,7 +861,7 @@ export function createGame3d(host: HTMLElement, data: Game3DData): Game3D {
       player.facing = facingOf(dx, dz, player.facing)
       player.walking = moved
     } else player.walking = false
-    player.animateAvatar(dt)
+    player.animate(dt, reduced)
 
     // share position in 2D pixel coordinates (same as the 2D game)
     if (clock - posAt > 0.3) {
@@ -894,14 +885,13 @@ export function createGame3d(host: HTMLElement, data: Game3DData): Game3D {
           other.walking = true
         } else other.walking = false
       }
-      other.animateAvatar(dt)
-      if (!live && !reduced) other.sprite.position.y = Math.sin(clock * 3.5) * 0.02
+      other.animate(dt, reduced)
     }
 
     // simba
     if (simbaSpin > 0) {
       simbaSpin -= dt
-      simba.setFrame(0, Math.floor(simbaSpin * 10) % 2 === 0)
+      simba.moving = false
       if (simbaSpin <= 0) floatText(simba.x, simba.z, '🐾', 1.2)
     } else if (simbaGoal) {
       const vx = simbaGoal.x - simba.x
@@ -910,15 +900,15 @@ export function createGame3d(host: HTMLElement, data: Game3DData): Game3D {
       if (d < 0.05) {
         simbaGoal = null
         simbaWait = 1.2 + Math.random() * 2
-        simba.setFrame(0, vx < 0)
+        simba.moving = false
       } else {
         const k = Math.min(1, (3 * dt) / d)
-        simba.place(simba.x + vx * k, simba.z + vz * k)
-        simba.setFrame(1 + (Math.floor(clock * 8) % 2), vx < 0)
+        simba.place(simba.x + vx * k, simba.z + vz * k, vx, vz)
+        simba.moving = true
       }
     } else if ((simbaWait -= dt) <= 0) simbaGoal = pickSimbaGoal()
-    cat.setFrame(clock < catOpenUntil ? 1 : 0, false)
-    if (!reduced) cat.sprite.scale.y = 0.65 * (1 + Math.sin(clock * 2) * 0.03)
+    simba.animate(dt, reduced)
+    cat.animate(dt, clock < catOpenUntil, reduced)
 
     // nearby interactable
     const near = paused ? null : nearest(player.x, player.z - 0.25, REACH)
@@ -933,6 +923,21 @@ export function createGame3d(host: HTMLElement, data: Game3DData): Game3D {
         scene.remove(guide)
         guide = null
       }
+    }
+
+    // time of day + rain
+    if (clock - skyAtClock > 5) {
+      skyAtClock = clock
+      applySky()
+    }
+    if (rain.visible) {
+      for (let i = 0; i < DROPS; i++) {
+        const o = i * 6
+        rainPos[o + 1] -= dt * 14
+        rainPos[o + 4] -= dt * 14
+        if (rainPos[o + 1] < 0) drop(i, player.x, player.z - 3, false)
+      }
+      rainGeo.attributes.position.needsUpdate = true
     }
 
     // ambient
@@ -1011,13 +1016,21 @@ export function createGame3d(host: HTMLElement, data: Game3DData): Game3D {
         }
       })
       disposables.forEach((d) => d.dispose())
+      disposeFigureMaterials()
       renderer.dispose()
       renderer.domElement.remove()
     },
   }
   // Dev-only handle for debugging; stripped from production builds.
   if (import.meta.env.DEV) {
-    handle._debug = { teleport: (tx: number, ty: number) => player.place(tx + 0.5, ty + 0.75), openGates: (n: number) => openGates(n, true), interact }
+    handle._debug = {
+      teleport: (tx: number, ty: number) => player.place(tx + 0.5, ty + 0.75),
+      openGates: (n: number) => openGates(n, true),
+      interact,
+      setHour: (h: number | null) => ((hourOverride = h), applySky()),
+      setRain: (r: boolean) => ((raining = r), applySky()),
+      face: (f: number) => (player.facing = f),
+    }
     ;(window as unknown as { __ut3d?: unknown }).__ut3d = handle
   }
   return handle
