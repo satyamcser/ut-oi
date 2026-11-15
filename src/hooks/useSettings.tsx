@@ -4,15 +4,17 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 export interface Settings {
   sound: boolean
   motion: 'system' | 'reduce' | 'full'
+  /** How the street is drawn on this device. Same world and data either way. */
+  view: '2d' | '3d'
 }
 
 const KEY = 'ut-oi.settings.v1'
-const DEFAULTS: Settings = { sound: false, motion: 'system' }
+const DEFAULTS: Settings = { sound: false, motion: 'system', view: '2d' }
 
 function load(): Settings {
   try {
     const s = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<Settings>
-    return { sound: s.sound === true, motion: s.motion === 'reduce' || s.motion === 'full' ? s.motion : 'system' }
+    return { sound: s.sound === true, motion: s.motion === 'reduce' || s.motion === 'full' ? s.motion : 'system', view: s.view === '3d' ? '3d' : '2d' }
   } catch {
     return { ...DEFAULTS }
   }

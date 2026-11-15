@@ -1,0 +1,1024 @@
+// "Cozy 3D" street. A second renderer for the same little world: it reads the
+// same map data, speaks the same bus events and sends positions in the same
+// coordinates as the 2D Phaser game — so data, presence and panels are shared
+// and nothing in the database changes.
+//
+// Units: 1 world unit = 1 tile. A character at 2D pixel (px, py) stands at
+// x = px / 16, z = py / 16 (feet). North on the map is -z, the camera looks north.
+import * as THREE from 'three'
+import type { PieceId, Role, ZoneId } from '../content/ids'
+import type { AvatarConfig } from '../models/types'
+import { makeAvatarSheet, makeCatSheet, makeSimbaSheet, T } from '../game/art/pixels'
+import { bus, typingInForm } from '../game/bus'
+import { buildHanoiMap, type HanoiMap, type SpotDef } from '../game/map/hanoiMap'
+import { facingOf, findPath, type Pt } from '../game/systems/movement'
+
+export interface Game3DData {
+  avatar: AvatarConfig
+  role: Role
+  other: { cfg: AvatarConfig; role: Role } | null
+  pieces: PieceId[]
+  reduced: boolean
+  firstVisit: boolean
+  chapter: number
+}
+
+export interface Game3D {
+  destroy(): void
+  resize(w: number, h: number): void
+}
+
+const SPEED = 4.2 // tiles per second
+const REACH = 1.4 // tiles
+const WALK_FRAMES: Record<number, number[]> = { 0: [1, 0, 2, 0], 1: [4, 3, 5, 3], 2: [7, 6, 8, 6], 3: [7, 6, 8, 6] }
+const IDLE = [0, 3, 6, 6]
+
+const C = {
+  grass: '#779A7A',
+  grassDark: '#5E7D5F',
+  pave: '#E6D8BE',
+  road: '#4A4560',
+  water: '#6F86B5',
+  court: '#D8C3A0',
+  wood: '#7B5A47',
+  woodDark: '#5D4235',
+  cream: '#F3E3C7',
+  yellow: '#F2CF7A',
+  lav: '#B7A9CC',
+  roof: '#B85C4A',
+  roofBack: '#9C4A3A',
+  coral: '#DA887C',
+  red: '#D9534F',
+  amber: '#EAA84C',
+  navy: '#323E64',
+  ink: '#2B2230',
+}
+
+// ------------------------------------------------------------------ small helpers
+
+function pixelTexture(canvas: HTMLCanvasElement): THREE.CanvasTexture {
+  const t = new THREE.CanvasTexture(canvas)
+  t.magFilter = THREE.NearestFilter
+  t.minFilter = THREE.NearestFilter
+  t.generateMipmaps = false
+  t.colorSpace = THREE.SRGBColorSpace
+  return t
+}
+
+function textSprite(text: string, size = 28, color = '#FFF8E8'): THREE.Sprite {
+  const ascii = /^[\x20-\x7E]+$/.test(text)
+  const font = `${size}px ${ascii ? 'Tiny5, monospace' : 'system-ui, sans-serif'}`
+  const c = document.createElement('canvas')
+  const ctx = c.getContext('2d')!
+  ctx.font = font
+  const w = Math.ceil(ctx.measureText(text).width) + 16
+  c.width = w
+  c.height = size + 16
+  ctx.font = font
+  ctx.textBaseline = 'middle'
+  ctx.lineWidth = 6
+  ctx.strokeStyle = C.ink
+  ctx.fillStyle = color
+  ctx.strokeText(text, 8, c.height / 2)
+  ctx.fillText(text, 8, c.height / 2)
+  const tex = new THREE.CanvasTexture(c)
+  tex.colorSpace = THREE.SRGBColorSpace
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }))
+  const h = 0.45
+  s.scale.set((w / c.height) * h, h, 1)
+  s.center.set(0.5, 0)
+  return s
+}
+
+/** A pixel-art character (avatar / pet) standing in the 3D world, always facing the camera. */
+class Billboard {
+  sprite: THREE.Sprite
+  shadow: THREE.Mesh
+  private tex: THREE.CanvasTexture
+  private frames: number
+  x = 0
+  z = 0
+  facing = 0
+  walking = false
+  private t = 0
+
+  constructor(scene: THREE.Scene, sheet: HTMLCanvasElement, frames: number, w: number, h: number, shadowGeo: THREE.CircleGeometry, shadowMat: THREE.Material) {
+    this.frames = frames
+    this.tex = pixelTexture(sheet)
+    this.tex.repeat.set(1 / frames, 1)
+    this.sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.tex, transparent: true, alphaTest: 0.5 }))
+    this.sprite.scale.set(w, h, 1)
+    this.sprite.center.set(0.5, 0)
+    this.shadow = new THREE.Mesh(shadowGeo, shadowMat)
+    this.shadow.rotation.x = -Math.PI / 2
+    this.shadow.scale.setScalar(w * 0.45)
+    scene.add(this.sprite, this.shadow)
+  }
+
+  setSheet(sheet: HTMLCanvasElement) {
+    this.tex.image = sheet
+    this.tex.needsUpdate = true
+  }
+
+  setFrame(f: number, flip: boolean) {
+    if (flip) {
+      this.tex.repeat.x = -1 / this.frames
+      this.tex.offset.x = (f + 1) / this.frames
+    } else {
+      this.tex.repeat.x = 1 / this.frames
+      this.tex.offset.x = f / this.frames
+    }
+  }
+
+  place(x: number, z: number) {
+    this.x = x
+    this.z = z
+    this.sprite.position.set(x, 0, z)
+    this.shadow.position.set(x, 0.02, z)
+  }
+
+  /** Avatars: 4 facings × walk cycle. */
+  animateAvatar(dt: number) {
+    this.t += dt
+    if (this.walking) {
+      const seq = WALK_FRAMES[this.facing]
+      this.setFrame(seq[Math.floor(this.t * 8) % seq.length], this.facing === 3)
+    } else this.setFrame(IDLE[this.facing], this.facing === 3)
+  }
+
+  setVisible(v: boolean) {
+    this.sprite.visible = v
+    this.shadow.visible = v
+  }
+
+  dispose(scene: THREE.Scene) {
+    scene.remove(this.sprite, this.shadow)
+    this.tex.dispose()
+    ;(this.sprite.material as THREE.Material).dispose()
+  }
+}
+
+// ------------------------------------------------------------------ the game
+
+export function createGame3d(host: HTMLElement, data: Game3DData): Game3D {
+  const map: HanoiMap = buildHanoiMap()
+  const W = map.tiles[0].length
+  const H = map.tiles.length
+  let reduced = data.reduced
+  let paused = false
+
+  // ---- renderer, scene, camera, light
+  const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'low-power' })
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5))
+  renderer.setSize(host.clientWidth || 360, host.clientHeight || 640)
+  renderer.shadowMap.enabled = true
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap
+  renderer.domElement.className = 'canvas-3d'
+  host.appendChild(renderer.domElement)
+
+  const scene = new THREE.Scene()
+  const sky = new THREE.Color('#E9B9A2')
+  scene.background = sky
+  scene.fog = new THREE.Fog(sky, 20, 42)
+
+  const camera = new THREE.PerspectiveCamera(40, (host.clientWidth || 360) / (host.clientHeight || 640), 0.1, 120)
+  scene.add(new THREE.HemisphereLight('#FCE3D0', '#3E4A78', 1.25))
+  const sun = new THREE.DirectionalLight('#FFD9A8', 1.6)
+  sun.castShadow = true
+  sun.shadow.mapSize.set(1024, 1024)
+  sun.shadow.camera.left = -16
+  sun.shadow.camera.right = 16
+  sun.shadow.camera.top = 16
+  sun.shadow.camera.bottom = -16
+  sun.shadow.camera.near = 1
+  sun.shadow.camera.far = 60
+  sun.shadow.bias = -0.0008
+  scene.add(sun, sun.target)
+
+  const disposables: { dispose(): void }[] = []
+  const track = <T extends { dispose(): void }>(x: T) => (disposables.push(x), x)
+
+  // ---- floor: one instanced box per tile
+  const floorGeo = track(new THREE.BoxGeometry(1.003, 0.2, 1.003))
+  const floorMat = track(new THREE.MeshStandardMaterial({ roughness: 0.95 }))
+  const floor = new THREE.InstancedMesh(floorGeo, floorMat, W * H)
+  floor.receiveShadow = true
+  const m4 = new THREE.Matrix4()
+  const col = new THREE.Color()
+  const floorColor = (id: number): string => {
+    switch (id) {
+      case T.ROAD:
+      case T.ROAD_DASH:
+        return C.road
+      case T.COURT:
+      case T.PETHOUSE:
+      case T.TREATBOX:
+        return C.court
+      case T.LEAVES:
+        return '#D8C9A6'
+      case T.BRIDGE:
+        return '#9C6B54'
+      case T.GRASS:
+      case T.GRASS_FLOWER:
+      case T.TREE:
+      case T.FENCE:
+        return (id === T.GRASS || id === T.GRASS_FLOWER) && Math.random() < 0.25 ? '#7FA382' : C.grass
+      default:
+        return C.pave
+    }
+  }
+  const waterTiles: Pt[] = []
+  let fi = 0
+  for (let y = 0; y < H; y++)
+    for (let x = 0; x < W; x++) {
+      const id = map.tiles[y][x]
+      if (id === T.WATER) {
+        waterTiles.push({ x, y })
+        continue
+      }
+      m4.makeTranslation(x + 0.5, id === T.BRIDGE ? 0.02 : -0.1, y + 0.5)
+      floor.setMatrixAt(fi, m4)
+      floor.setColorAt(fi++, col.set(floorColor(id)))
+    }
+  floor.count = fi
+  scene.add(floor)
+
+  // water: a little lower, glossy, gently shimmering
+  const waterMat = track(new THREE.MeshStandardMaterial({ color: C.water, roughness: 0.25, metalness: 0.1, transparent: true, opacity: 0.9, emissive: '#3B5A8C', emissiveIntensity: 0.25 }))
+  const waterGeo = track(new THREE.BoxGeometry(1, 0.1, 1))
+  const water = new THREE.InstancedMesh(waterGeo, waterMat, Math.max(1, waterTiles.length))
+  waterTiles.forEach((p, i) => water.setMatrixAt(i, m4.makeTranslation(p.x + 0.5, -0.22, p.y + 0.5)))
+  water.count = waterTiles.length
+  water.receiveShadow = true
+  scene.add(water)
+
+  // ---- everything solid: one instanced unit box (base at y = 0), scaled per piece
+  const boxes: { x: number; y: number; z: number; w: number; h: number; d: number; c: string }[] = []
+  const box = (x: number, z: number, w: number, h: number, d: number, c: string, y = 0) => boxes.push({ x, y, z, w, h, d, c })
+  const glows: { x: number; y: number; z: number; s: number; c: string }[] = []
+  const windows: { x: number; z: number; w: number; h: number; y: number; c: string }[] = []
+  const trees: { x: number; z: number; s: number }[] = []
+  const gateMeshes = new Map<number, THREE.Group>()
+
+  const wallColor = (id: number) =>
+    id === T.WALL_YELLOW || id === T.WINDOW_YELLOW ? C.yellow : id === T.WALL_LAV || id === T.WINDOW_LAV ? C.lav : C.cream
+  const tileAt = (x: number, y: number) => map.tiles[y]?.[x] ?? T.GRASS
+  const isWall = (id: number) => ([T.WALL_CREAM, T.WALL_YELLOW, T.WALL_LAV, T.WINDOW_CREAM, T.WINDOW_YELLOW, T.WINDOW_LAV, T.DOOR] as number[]).includes(id)
+
+  for (let y = 0; y < H; y++)
+    for (let x = 0; x < W; x++) {
+      const id = map.tiles[y][x]
+      const cx = x + 0.5
+      const cz = y + 0.5
+      switch (id) {
+        case T.WALL_CREAM:
+        case T.WALL_YELLOW:
+        case T.WALL_LAV:
+        case T.WINDOW_CREAM:
+        case T.WINDOW_YELLOW:
+        case T.WINDOW_LAV: {
+          const front = !isWall(tileAt(x, y + 1))
+          if (front) {
+            box(cx, cz, 1, 2.4, 1, wallColor(id))
+            box(cx, cz + 0.06, 1.04, 0.14, 1.0, C.roof, 2.4) // a little eave over the facade
+          } else {
+            const depth = [1, 2, 3, 4, 5, 6].filter((k) => isWall(tileAt(x, y + k))).length
+            box(cx, cz, 1, 2.4, 1, wallColor(id))
+            box(cx, cz, 1.02, 0.35 + depth * 0.32, 1.02, C.roof, 2.4)
+          }
+          if (front && (id === T.WINDOW_CREAM || id === T.WINDOW_YELLOW || id === T.WINDOW_LAV)) {
+            windows.push({ x: cx, z: y + 1.004, w: 0.56, h: 0.62, y: 1.3, c: '#F5DFA4' })
+            box(cx - 0.36, y + 1.02, 0.12, 0.66, 0.04, C.woodDark, 0.98)
+            box(cx + 0.36, y + 1.02, 0.12, 0.66, 0.04, C.woodDark, 0.98)
+          }
+          break
+        }
+        case T.DOOR: {
+          const left = tileAt(x - 1, y)
+          box(cx, cz, 1, 2.4, 1, isWall(left) ? wallColor(left) : C.cream)
+          box(cx, y + 1.03, 0.56, 1.0, 0.06, C.woodDark)
+          box(cx, cz + 0.06, 1.04, 0.14, 1.0, C.roof, 2.4)
+          glows.push({ x: cx, y: 1.15, z: y + 1.1, s: 0.07, c: '#F5DFA4' })
+          break
+        }
+        case T.EAVE:
+        case T.ROOF: {
+          // the roof keeps rising toward the back of the building
+          let k = 1
+          while (k < 12 && tileAt(x, y + k) !== T.GRASS && !([T.PAVE, T.ROAD] as number[]).includes(tileAt(x, y + k)) && (isWall(tileAt(x, y + k)) || tileAt(x, y + k) === T.EAVE || tileAt(x, y + k) === T.ROOF)) k++
+          box(cx, cz, 1.02, 2.4 + 0.35 + (k - 1) * 0.32, 1.02, id === T.ROOF && tileAt(x, y - 1) !== T.ROOF ? C.roofBack : C.roof)
+          break
+        }
+        case T.AWNING:
+          box(cx, y + 0.7, 1, 0.12, 0.7, x % 2 ? C.coral : '#FFFAF0', 1.75)
+          break
+        case T.TREE:
+          trees.push({ x: cx, z: cz, s: 0.85 + ((x * 7 + y * 13) % 5) * 0.06 })
+          break
+        case T.FENCE:
+          box(cx, cz, 0.14, 0.75, 0.14, C.wood)
+          box(cx, cz, 1, 0.1, 0.08, C.wood, 0.5)
+          box(cx, cz, 1, 0.1, 0.08, C.wood, 0.25)
+          break
+        case T.PLANTER:
+          box(cx, cz, 0.6, 0.45, 0.6, '#C46A4F')
+          trees.push({ x: cx, z: cz, s: 0.45 })
+          break
+        case T.STOOL:
+          box(cx, cz, 0.42, 0.42, 0.42, C.red)
+          break
+        case T.TABLE:
+          box(cx, cz, 0.12, 0.6, 0.12, C.woodDark)
+          box(cx, cz, 0.8, 0.08, 0.8, C.wood, 0.6)
+          break
+        case T.LANTERN_POST:
+          box(cx, cz, 0.1, 1.9, 0.1, C.ink)
+          box(cx, cz, 0.3, 0.3, 0.3, C.amber, 1.9)
+          glows.push({ x: cx, y: 2.05, z: cz, s: 0.16, c: '#FFE3A0' })
+          break
+        case T.BENCH:
+          box(cx, cz + 0.1, 0.95, 0.12, 0.42, C.wood, 0.4)
+          box(cx, cz + 0.28, 0.95, 0.42, 0.08, C.wood, 0.4)
+          box(cx - 0.35, cz + 0.1, 0.08, 0.4, 0.4, C.woodDark)
+          box(cx + 0.35, cz + 0.1, 0.08, 0.4, 0.4, C.woodDark)
+          break
+        case T.PETHOUSE:
+          box(cx, cz, 0.8, 0.65, 0.8, C.amber)
+          box(cx, cz, 0.9, 0.25, 0.9, C.coral, 0.65)
+          box(cx, cz + 0.41, 0.3, 0.35, 0.02, C.ink)
+          break
+        case T.STAIRS:
+          for (let i = 0; i < 4; i++) box(cx, y + 0.125 + i * 0.25, 0.9, 0.3 + i * 0.5, 0.25, '#C9B79A')
+          break
+        case T.CHALKBOARD:
+          box(cx, cz, 0.85, 1.05, 0.1, '#2F3B33')
+          box(cx, cz, 0.95, 0.08, 0.14, C.wood, 1.05)
+          break
+        case T.NOTICEBOARD:
+        case T.STICKY_BOARD:
+          box(cx, cz, 0.1, 0.8, 0.1, C.woodDark)
+          box(cx, cz, 0.95, 0.75, 0.1, '#C89B6D', 0.8)
+          if (id === T.STICKY_BOARD) ['#FFE88A', '#F7B8C4', '#B8E0C8'].forEach((c2, i) => box(cx - 0.28 + i * 0.28, cz + 0.06, 0.2, 0.2, 0.02, c2, 1.05 + (i % 2) * 0.22))
+          break
+        case T.TREATBOX:
+          box(cx, cz, 0.6, 0.45, 0.5, C.amber)
+          break
+        case T.BIKE:
+          box(cx, cz, 0.85, 0.35, 0.12, '#5E7D5F', 0.2)
+          break
+        case T.SCOOTER_PARKED:
+          box(cx, cz, 0.45, 0.5, 0.9, C.navy, 0.1)
+          box(cx, cz - 0.35, 0.5, 0.06, 0.06, C.ink, 0.8)
+          break
+        case T.LEAVES:
+          box(cx, cz, 0.7, 0.18, 0.6, C.amber)
+          box(cx + 0.1, cz - 0.05, 0.4, 0.12, 0.35, C.coral, 0.12)
+          break
+        case T.POSTBOX:
+          box(cx, cz, 0.12, 0.6, 0.12, C.ink)
+          box(cx, cz, 0.5, 0.65, 0.42, C.red, 0.55)
+          box(cx, cz + 0.22, 0.32, 0.04, 0.02, C.ink, 0.95)
+          break
+        case T.GATE:
+          box(cx - 0.45, cz, 0.12, 1.0, 0.12, C.wood)
+          box(cx + 0.45, cz, 0.12, 1.0, 0.12, C.wood)
+          break
+        case T.GRASS_FLOWER:
+          ;[[0.25, 0.3], [0.7, 0.2], [0.4, 0.72], [0.78, 0.68]].forEach(([fx, fz], i) =>
+            box(x + fx, y + fz, 0.09, 0.14, 0.09, ['#DA887C', '#FFFAF0', '#EAA84C', '#B7A9CC'][i]),
+          )
+          break
+        case T.ROAD_DASH:
+          box(cx, cz, 0.6, 0.02, 0.1, C.amber, 0.0)
+          break
+      }
+    }
+
+  // lantern gates: their own groups so they can open
+  const gateMat = track(new THREE.MeshStandardMaterial({ color: C.woodDark, roughness: 0.8 }))
+  const gateGlow = track(new THREE.MeshBasicMaterial({ color: '#FFD27A' }))
+  const unit = track(new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0))
+  for (const gd of map.gates) {
+    const g = new THREE.Group()
+    const post = (dx: number) => {
+      const p = new THREE.Mesh(unit, gateMat)
+      p.scale.set(0.14, 1.5, 0.14)
+      p.position.set(dx, 0, 0)
+      p.castShadow = true
+      g.add(p)
+    }
+    post(-0.45)
+    post(0.45)
+    for (let i = 0; i < 4; i++) {
+      const bar = new THREE.Mesh(unit, gateMat)
+      bar.scale.set(0.06, 1.15, 0.06)
+      bar.position.set(-0.27 + i * 0.18, 0, 0)
+      g.add(bar)
+    }
+    const top = new THREE.Mesh(unit, gateMat)
+    top.scale.set(1.05, 0.12, 0.16)
+    top.position.y = 1.45
+    g.add(top)
+    const lamp = new THREE.Mesh(unit, gateGlow)
+    lamp.scale.set(0.24, 0.28, 0.24)
+    lamp.position.y = 1.6
+    g.add(lamp)
+    g.position.set(gd.x + 0.5, 0, gd.y + 0.5)
+    scene.add(g)
+    gateMeshes.set(gd.chapter, g)
+  }
+
+  const solidMat = track(new THREE.MeshStandardMaterial({ roughness: 0.85, flatShading: true }))
+  const solids = new THREE.InstancedMesh(unit, solidMat, Math.max(1, boxes.length))
+  const q = new THREE.Quaternion()
+  const v = new THREE.Vector3()
+  const s3 = new THREE.Vector3()
+  boxes.forEach((b, i) => {
+    m4.compose(v.set(b.x, b.y, b.z), q, s3.set(b.w, b.h, b.d))
+    solids.setMatrixAt(i, m4)
+    solids.setColorAt(i, col.set(b.c))
+  })
+  solids.castShadow = true
+  solids.receiveShadow = true
+  scene.add(solids)
+
+  // lit windows + lantern bulbs (unlit material = they glow)
+  const winGeo = track(new THREE.PlaneGeometry(1, 1))
+  const winMat = track(new THREE.MeshBasicMaterial({ color: '#FFFFFF' }))
+  const wins = new THREE.InstancedMesh(winGeo, winMat, Math.max(1, windows.length))
+  windows.forEach((w, i) => {
+    m4.compose(v.set(w.x, w.y, w.z), q, s3.set(w.w, w.h, 1))
+    wins.setMatrixAt(i, m4)
+    wins.setColorAt(i, col.set(w.c))
+  })
+  scene.add(wins)
+  const bulbGeo = track(new THREE.SphereGeometry(1, 10, 8))
+  const bulbMat = track(new THREE.MeshBasicMaterial({ color: '#FFFFFF' }))
+  const hanging = map.hangingLanterns.concat(map.gardenLanterns)
+  const bulbs = new THREE.InstancedMesh(bulbGeo, bulbMat, glows.length + hanging.length)
+  glows.forEach((g, i) => {
+    m4.compose(v.set(g.x, g.y, g.z), q, s3.setScalar(g.s))
+    bulbs.setMatrixAt(i, m4)
+    bulbs.setColorAt(i, col.set(g.c))
+  })
+  hanging.forEach((p, i) => {
+    m4.compose(v.set(p.x, 2.55, p.y + 0.2), q, s3.set(0.17, 0.21, 0.17))
+    bulbs.setMatrixAt(glows.length + i, m4)
+    bulbs.setColorAt(glows.length + i, col.set(i % 3 === 0 ? '#F2A08F' : '#FFD27A'))
+  })
+  scene.add(bulbs)
+  // lantern strings
+  const strings = (pts: Pt[]) => {
+    const g = track(new THREE.BufferGeometry().setFromPoints(pts.map((p) => new THREE.Vector3(p.x, 2.78, p.y + 0.2))))
+    scene.add(new THREE.Line(g, track(new THREE.LineBasicMaterial({ color: C.ink }))))
+  }
+  strings(map.hangingLanterns)
+  strings(map.gardenLanterns)
+
+  // trees: trunk + chunky low-poly canopy
+  const trunkGeo = track(new THREE.CylinderGeometry(0.09, 0.12, 1, 6).translate(0, 0.5, 0))
+  const trunkMat = track(new THREE.MeshStandardMaterial({ color: C.woodDark, roughness: 1 }))
+  const canopyGeo = track(new THREE.IcosahedronGeometry(1, 0))
+  const canopyMat = track(new THREE.MeshStandardMaterial({ roughness: 0.9, flatShading: true }))
+  const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, Math.max(1, trees.length))
+  const canopies = new THREE.InstancedMesh(canopyGeo, canopyMat, Math.max(1, trees.length))
+  const greens = ['#5E7D5F', '#6B8F6C', '#779A7A', '#55755A']
+  trees.forEach((t, i) => {
+    const small = t.s < 0.6
+    m4.compose(v.set(t.x, small ? 0.4 : 0, t.z), q, s3.set(1, small ? 0.1 : 0.9 * t.s, 1))
+    trunks.setMatrixAt(i, m4)
+    m4.compose(v.set(t.x, small ? 0.62 : 1.35 * t.s, t.z), q.setFromEuler(new THREE.Euler(0, (i * 1.3) % Math.PI, 0)), s3.setScalar(small ? 0.32 : 0.62 * t.s))
+    canopies.setMatrixAt(i, m4)
+    canopies.setColorAt(i, col.set(greens[i % greens.length]))
+  })
+  q.identity()
+  trunks.castShadow = canopies.castShadow = true
+  canopies.receiveShadow = true
+  scene.add(trunks, canopies)
+
+  // signs
+  for (const l of map.labels) {
+    const sp = textSprite(l.text)
+    sp.position.set(l.tx, 5.2, l.ty + 1.2)
+    scene.add(sp)
+  }
+
+  // ---- characters
+  const shadowGeo = track(new THREE.CircleGeometry(1, 20))
+  const shadowMat = track(new THREE.MeshBasicMaterial({ color: '#2B2230', transparent: true, opacity: 0.28, depthWrite: false }))
+  const player = new Billboard(scene, makeAvatarSheet(data.avatar, data.role), 9, 1.0, 1.5, shadowGeo, shadowMat)
+  player.place(map.start.x + 0.5, map.start.y + 0.75)
+  player.facing = 1
+
+  let other: Billboard | null = null
+  let otherRole: Role | null = null
+  let live = false
+  let otherTarget: { x: number; z: number } | null = null
+  let lastEmoteAt = 0
+  const placeOther = (o: { cfg: AvatarConfig; role: Role } | null) => {
+    other?.dispose(scene)
+    other = null
+    otherRole = null
+    live = false
+    otherTarget = null
+    if (!o) return
+    other = new Billboard(scene, makeAvatarSheet(o.cfg, o.role), 9, 1.0, 1.5, shadowGeo, shadowMat)
+    otherRole = o.role
+    const s = map.npcSpot[o.role]
+    other.place(s.x + 0.5, s.y + 0.75)
+  }
+  placeOther(data.other)
+
+  const simba = new Billboard(scene, makeSimbaSheet(), 3, 1.0, 0.78, shadowGeo, shadowMat)
+  simba.place(23.5, 22.75)
+  const cat = new Billboard(scene, makeCatSheet(), 2, 0.95, 0.65, shadowGeo, shadowMat)
+  cat.place(map.catSpot.x + 0.5, map.catSpot.y + 0.75)
+  cat.setFrame(0, false)
+
+  // postcard pieces: small spinning sparkles
+  const sparkleGeo = track(new THREE.OctahedronGeometry(0.16, 0))
+  const sparkleMat = track(new THREE.MeshBasicMaterial({ color: '#FFE08A' }))
+  const sparkles = new Map<PieceId, THREE.Mesh>()
+  const spots: (SpotDef & { x: number; z: number })[] = map.spots.map((s) => ({ ...s, x: s.tx + 0.5, z: s.ty + 0.75 }))
+  for (const s of spots)
+    if (s.kind === 'piece') {
+      const m = new THREE.Mesh(sparkleGeo, sparkleMat)
+      m.position.set(s.x, 0.55, s.z - 0.2)
+      scene.add(m)
+      sparkles.set(s.piece!, m)
+    }
+  const hidePieces = (found: PieceId[]) => sparkles.forEach((m, p) => (m.visible = !found.includes(p)))
+  hidePieces(data.pieces)
+
+  // first-visit guide over the café door
+  let guide: THREE.Mesh | null = null
+  if (data.firstVisit) {
+    guide = new THREE.Mesh(track(new THREE.ConeGeometry(0.22, 0.45, 4)), track(new THREE.MeshBasicMaterial({ color: C.amber })))
+    guide.rotation.x = Math.PI
+    guide.position.set(7.5, 2.9, 7.2)
+    scene.add(guide)
+  }
+
+  // floating text / emotes
+  const floats: { s: THREE.Sprite; t: number }[] = []
+  const floatText = (x: number, z: number, text: string, y = 1.9) => {
+    const s = textSprite(text, ascii(text) ? 26 : 36, '#EAA84C')
+    s.position.set(x, y, z)
+    scene.add(s)
+    floats.push({ s, t: 0 })
+  }
+  const ascii = (t: string) => /^[\x20-\x7E]+$/.test(t)
+
+  // ---- gates
+  const openChapters = new Set<number>()
+  const sinking: { g: THREE.Group; t: number }[] = []
+  const openGates = (n: number, celebrate: boolean) => {
+    for (const gd of map.gates) {
+      if (gd.chapter > n || openChapters.has(gd.chapter)) continue
+      openChapters.add(gd.chapter)
+      map.walk[gd.y][gd.x] = true
+      const g = gateMeshes.get(gd.chapter)!
+      if (celebrate && !reduced) {
+        sinking.push({ g, t: 0 })
+        floatText(gd.x + 0.5, gd.y + 0.5, 'A gate opened!', 2.2)
+      } else g.visible = false
+    }
+  }
+  openGates(data.chapter, false)
+
+  // ---- movement
+  let path: Pt[] = []
+  let onArrive: (() => void) | null = null
+  const keys = new Set<string>()
+  let dpad = { dx: 0, dy: 0 }
+  const tileOf = (x: number, z: number): Pt => ({ x: Math.floor(x), y: Math.floor(z - 3 / 16) })
+  const free = (x: number, z: number) => {
+    for (const ox of [-0.22, 0.22]) {
+      const t = tileOf(x + ox, z)
+      if (!map.walk[t.y]?.[t.x]) return false
+    }
+    return true
+  }
+  const walkTo = (goal: Pt, cb: (() => void) | null = null) => {
+    const p = findPath(map.walk, tileOf(player.x, player.z), goal)
+    path = p ?? []
+    onArrive = cb
+    if (p && p.length === 0) {
+      onArrive = null
+      cb?.()
+    }
+  }
+  const stop = () => {
+    path = []
+    onArrive = null
+    player.walking = false
+  }
+
+  // ---- interactables
+  const liveSpots = () => {
+    const list: { id: string; label: string; x: number; z: number }[] = spots
+      .filter((s) => s.kind !== 'piece' || sparkles.get(s.piece!)?.visible)
+      .filter((s) => s.kind !== 'gate' || !openChapters.has(s.chapter!))
+      .map((s) => ({ id: s.id, label: s.label, x: s.x, z: s.z }))
+    list.push({ id: 'simba', label: 'Pet Simba', x: simba.x, z: simba.z })
+    if (live && other) list.push({ id: 'other', label: 'Wave 👋', x: other.x, z: other.z })
+    return list
+  }
+  const nearest = (x: number, z: number, reach: number) => {
+    let best: { id: string; label: string; x: number; z: number } | null = null
+    let bd = Infinity
+    for (const s of liveSpots()) {
+      const d = Math.hypot(s.x - x, s.z - z)
+      if (d <= reach && d < bd) {
+        best = s
+        bd = d
+      }
+    }
+    return best
+  }
+  let nearId: string | null = null
+  let bellRings = 0
+  let catOpenUntil = 0
+  let simbaSpin = 0
+  const interact = (id: string) => {
+    if (paused) return
+    if (id === 'cat') catOpenUntil = clock + 1.3
+    else if (id === 'simba') simbaSpin = 0.8
+    else if (id === 'bell') {
+      bellRings = (bellRings + 1) % 3
+      floatText(8.5, 7, bellRings === 0 ? 'DING DING DING!' : 'Ding!', 2.4)
+    }
+    bus.emit('interact', { id })
+  }
+  const pressInteract = () => {
+    if (!paused && nearId) interact(nearId)
+  }
+
+  // ---- input
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (typingInForm()) return
+    const k = e.key.toLowerCase()
+    keys.add(k)
+    if ((k === 'e' || k === 'enter' || k === ' ') && !e.repeat) pressInteract()
+  }
+  const onKeyUp = (e: KeyboardEvent) => keys.delete(e.key.toLowerCase())
+  const onBlur = () => keys.clear()
+  window.addEventListener('keydown', onKeyDown)
+  window.addEventListener('keyup', onKeyUp)
+  window.addEventListener('blur', onBlur)
+
+  const ray = new THREE.Raycaster()
+  const ground = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0)
+  const ndc = new THREE.Vector2()
+  const hit = new THREE.Vector3()
+  const onPointer = (e: PointerEvent) => {
+    if (paused) return
+    const r = renderer.domElement.getBoundingClientRect()
+    ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1)
+    ray.setFromCamera(ndc, camera)
+    // prefer a character sprite under the finger
+    const sprites = [simba.sprite, ...(other && live ? [other.sprite] : [])]
+    const sh = ray.intersectObjects(sprites, false)[0]
+    if (sh) {
+      const id = sh.object === simba.sprite ? 'simba' : 'other'
+      const s = id === 'simba' ? simba : other!
+      walkTo({ x: Math.floor(s.x), y: Math.floor(s.z - 0.2) }, () => interact(id))
+      return
+    }
+    if (!ray.ray.intersectPlane(ground, hit)) return
+    const spot = nearest(hit.x, hit.z, 0.95)
+    if (spot) walkTo({ x: Math.floor(spot.x), y: Math.floor(spot.z - 0.2) }, () => interact(spot.id))
+    else walkTo({ x: Math.floor(hit.x), y: Math.floor(hit.z) })
+  }
+  renderer.domElement.addEventListener('pointerdown', onPointer)
+
+  // ---- bus
+  const offs = [
+    bus.on('dpad', (d) => {
+      dpad = d
+      if (d.dx || d.dy) path = []
+    }),
+    bus.on('press', pressInteract),
+    bus.on('pause', (p) => {
+      paused = p
+      if (p) stop()
+    }),
+    bus.on('reduced', (r) => (reduced = r)),
+    bus.on('avatar', ({ cfg, role }) => player.setSheet(makeAvatarSheet(cfg, role))),
+    bus.on('other', (o) => placeOther(o)),
+    bus.on('pieces', hidePieces),
+    bus.on('goto', (zone: ZoneId) => {
+      const s = spots.find((x) => x.zone === zone)
+      if (s) walkTo({ x: s.tx, y: s.ty }, () => interact(s.id))
+    }),
+    bus.on('gotoSpot', (id) => {
+      const s = spots.find((x) => x.id === id)
+      if (s) walkTo({ x: s.tx, y: s.ty }, () => interact(s.id))
+    }),
+    bus.on('chapter', (n) => openGates(n, true)),
+    bus.on('presence', (p) => {
+      if (!other || !otherRole) return
+      if (!p) {
+        if (live) {
+          live = false
+          otherTarget = null
+          const s = map.npcSpot[otherRole]
+          other.place(s.x + 0.5, s.y + 0.75)
+          other.walking = false
+          other.facing = 0
+        }
+        return
+      }
+      if (!live) {
+        live = true
+        other.place(p.x / 16, p.y / 16)
+      }
+      otherTarget = { x: p.x / 16, z: p.y / 16 }
+      other.facing = Math.max(0, Math.min(3, p.dir))
+      if (p.emote && p.emoteAt !== lastEmoteAt) {
+        lastEmoteAt = p.emoteAt
+        if (Date.now() - p.emoteAt < 20000) floatText(other.x, other.z, p.emote)
+      }
+    }),
+    bus.on('emote', (e) => floatText(player.x, player.z, e)),
+  ]
+
+  // ---- ambient life
+  const scooters: { g: THREE.Group; dir: number }[] = []
+  const scooterMat = track(new THREE.MeshStandardMaterial({ color: C.coral, roughness: 0.6 }))
+  const riderMat = track(new THREE.MeshStandardMaterial({ color: C.navy }))
+  let scooterIn = 1
+  const spawnScooter = () => {
+    const dir = Math.random() < 0.5 ? 1 : -1
+    const g = new THREE.Group()
+    const body = new THREE.Mesh(unit, scooterMat)
+    body.scale.set(1.0, 0.45, 0.4)
+    body.position.y = 0.15
+    const rider = new THREE.Mesh(unit, riderMat)
+    rider.scale.set(0.35, 0.6, 0.35)
+    rider.position.set(-0.1 * dir, 0.6, 0)
+    body.castShadow = rider.castShadow = true
+    g.add(body, rider)
+    g.position.set(dir > 0 ? -2 : W + 2, 0, dir > 0 ? 11 : 13)
+    scene.add(g)
+    scooters.push({ g, dir })
+  }
+
+  // simba wanders the park
+  let simbaGoal: { x: number; z: number } | null = null
+  let simbaWait = 1
+  const pickSimbaGoal = () => {
+    const a = map.simbaArea
+    for (let i = 0; i < 20; i++) {
+      const tx = a.x0 + Math.floor(Math.random() * (a.x1 - a.x0 + 1))
+      const ty = a.y0 + Math.floor(Math.random() * (a.y1 - a.y0 + 1))
+      if (map.walk[ty]?.[tx]) return { x: tx + 0.5, z: ty + 0.75 }
+    }
+    return null
+  }
+
+  // ---- camera follow
+  const camPos = new THREE.Vector3()
+  const look = new THREE.Vector3()
+  const fitCamera = (snap: boolean, dt = 0) => {
+    const portrait = camera.aspect < 1
+    const back = portrait ? 12.5 : 10
+    const up = portrait ? 14 : 11
+    const tx = Math.min(Math.max(player.x, 5), W - 5)
+    camPos.set(tx, up, player.z + back)
+    const target = look.clone()
+    target.set(tx, 0.6, player.z - 1.6)
+    if (snap || camera.position.distanceTo(camPos) > 8) {
+      camera.position.copy(camPos)
+      look.copy(target)
+    } else {
+      const a = 1 - Math.exp(-dt * 7)
+      camera.position.lerp(camPos, a)
+      look.lerp(target, a)
+    }
+    camera.lookAt(look)
+    sun.position.set(player.x - 9, 16, player.z + 7)
+    sun.target.position.set(player.x, 0, player.z)
+  }
+  fitCamera(true)
+
+  // ---- loop
+  let raf = 0
+  let last = performance.now()
+  let clock = 0
+  let posAt = 0
+  let lastSent = { x: -1, y: -1, dir: -1 }
+  let readySent = false
+  const tick = (now: number) => {
+    raf = requestAnimationFrame(tick)
+    const dt = Math.min(0.05, (now - last) / 1000)
+    last = now
+    if (document.hidden) return
+    clock += dt
+
+    // player movement
+    let dx = 0
+    let dz = 0
+    if (!paused) {
+      if (keys.has('arrowleft') || keys.has('a')) dx -= 1
+      if (keys.has('arrowright') || keys.has('d')) dx += 1
+      if (keys.has('arrowup') || keys.has('w')) dz -= 1
+      if (keys.has('arrowdown') || keys.has('s')) dz += 1
+      dx += dpad.dx
+      dz += dpad.dy
+      dx = Math.max(-1, Math.min(1, dx))
+      dz = Math.max(-1, Math.min(1, dz))
+      if (dx || dz) {
+        path = []
+        onArrive = null
+      } else if (path.length) {
+        const n = path[0]
+        const tx = n.x + 0.5
+        const tz = n.y + 0.75
+        const vx = tx - player.x
+        const vz = tz - player.z
+        if (Math.hypot(vx, vz) < 0.12) {
+          player.place(tx, tz)
+          path.shift()
+          if (!path.length) {
+            const cb = onArrive
+            onArrive = null
+            cb?.()
+          }
+        } else {
+          dx = Math.abs(vx) > 0.06 ? Math.sign(vx) : 0
+          dz = Math.abs(vz) > 0.06 ? Math.sign(vz) : 0
+        }
+      }
+    }
+    if (dx || dz) {
+      const len = Math.hypot(dx, dz)
+      const step = (SPEED * dt) / len
+      const nx = player.x + dx * step
+      const nz = player.z + dz * step
+      let moved = false
+      if (free(nx, player.z)) {
+        player.x = nx
+        moved = true
+      }
+      if (free(player.x, nz)) {
+        player.z = nz
+        moved = true
+      }
+      if (!moved && path.length) stop()
+      player.place(player.x, player.z)
+      player.facing = facingOf(dx, dz, player.facing)
+      player.walking = moved
+    } else player.walking = false
+    player.animateAvatar(dt)
+
+    // share position in 2D pixel coordinates (same as the 2D game)
+    if (clock - posAt > 0.3) {
+      const pos = { x: Math.round(player.x * 16), y: Math.round(player.z * 16), dir: player.facing }
+      if (pos.x !== lastSent.x || pos.y !== lastSent.y || pos.dir !== lastSent.dir) {
+        posAt = clock
+        lastSent = pos
+        bus.emit('myPos', pos)
+      }
+    }
+
+    // the other player
+    if (other) {
+      if (live && otherTarget) {
+        const vx = otherTarget.x - other.x
+        const vz = otherTarget.z - other.z
+        const d = Math.hypot(vx, vz)
+        if (d > 0.05) {
+          const k = Math.min(1, (SPEED * 1.1 * dt) / d)
+          other.place(other.x + vx * k, other.z + vz * k)
+          other.walking = true
+        } else other.walking = false
+      }
+      other.animateAvatar(dt)
+      if (!live && !reduced) other.sprite.position.y = Math.sin(clock * 3.5) * 0.02
+    }
+
+    // simba
+    if (simbaSpin > 0) {
+      simbaSpin -= dt
+      simba.setFrame(0, Math.floor(simbaSpin * 10) % 2 === 0)
+      if (simbaSpin <= 0) floatText(simba.x, simba.z, '🐾', 1.2)
+    } else if (simbaGoal) {
+      const vx = simbaGoal.x - simba.x
+      const vz = simbaGoal.z - simba.z
+      const d = Math.hypot(vx, vz)
+      if (d < 0.05) {
+        simbaGoal = null
+        simbaWait = 1.2 + Math.random() * 2
+        simba.setFrame(0, vx < 0)
+      } else {
+        const k = Math.min(1, (3 * dt) / d)
+        simba.place(simba.x + vx * k, simba.z + vz * k)
+        simba.setFrame(1 + (Math.floor(clock * 8) % 2), vx < 0)
+      }
+    } else if ((simbaWait -= dt) <= 0) simbaGoal = pickSimbaGoal()
+    cat.setFrame(clock < catOpenUntil ? 1 : 0, false)
+    if (!reduced) cat.sprite.scale.y = 0.65 * (1 + Math.sin(clock * 2) * 0.03)
+
+    // nearby interactable
+    const near = paused ? null : nearest(player.x, player.z - 0.25, REACH)
+    const id = near?.id ?? null
+    if (id !== nearId) {
+      nearId = id
+      bus.emit('near', near ? { id: near.id, label: near.label } : null)
+    }
+    if (guide) {
+      guide.position.y = 2.9 + (reduced ? 0 : Math.sin(clock * 4) * 0.12)
+      if (Math.hypot(player.x - 7.5, player.z - 7.75) < 1.6) {
+        scene.remove(guide)
+        guide = null
+      }
+    }
+
+    // ambient
+    if (!reduced) {
+      sparkles.forEach((m) => {
+        m.rotation.y += dt * 2
+        m.position.y = 0.55 + Math.sin(clock * 3 + m.position.x) * 0.08
+      })
+      waterMat.emissiveIntensity = 0.22 + Math.sin(clock * 1.7) * 0.06
+      if ((scooterIn -= dt) <= 0) {
+        scooterIn = 4 + Math.random() * 3
+        spawnScooter()
+      }
+    }
+    for (let i = scooters.length - 1; i >= 0; i--) {
+      const sc = scooters[i]
+      sc.g.position.x += sc.dir * 3.2 * dt
+      if (sc.g.position.x < -3 || sc.g.position.x > W + 3) {
+        scene.remove(sc.g)
+        scooters.splice(i, 1)
+      }
+    }
+    for (let i = sinking.length - 1; i >= 0; i--) {
+      const s = sinking[i]
+      s.t += dt
+      s.g.position.y = -s.t * 1.2
+      s.g.rotation.y = s.t * 2
+      if (s.t > 1.4) {
+        s.g.visible = false
+        sinking.splice(i, 1)
+      }
+    }
+    for (let i = floats.length - 1; i >= 0; i--) {
+      const f = floats[i]
+      f.t += dt
+      f.s.position.y += dt * 0.8
+      ;(f.s.material as THREE.SpriteMaterial).opacity = Math.max(0, 1 - f.t / 1.3)
+      if (f.t > 1.3) {
+        scene.remove(f.s)
+        ;(f.s.material as THREE.SpriteMaterial).map?.dispose()
+        ;(f.s.material as THREE.Material).dispose()
+        floats.splice(i, 1)
+      }
+    }
+
+    fitCamera(false, dt)
+    renderer.render(scene, camera)
+    if (!readySent) {
+      readySent = true
+      bus.emit('ready')
+    }
+  }
+  raf = requestAnimationFrame(tick)
+
+  const handle: Game3D & { _debug?: unknown } = {
+    resize(w: number, h: number) {
+      if (w <= 0 || h <= 0) return
+      renderer.setSize(w, h)
+      camera.aspect = w / h
+      camera.updateProjectionMatrix()
+    },
+    destroy() {
+      cancelAnimationFrame(raf)
+      offs.forEach((o) => o())
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('keyup', onKeyUp)
+      window.removeEventListener('blur', onBlur)
+      renderer.domElement.removeEventListener('pointerdown', onPointer)
+      scene.traverse((o) => {
+        const m = o as THREE.Mesh
+        if (m.isMesh && m.geometry) m.geometry.dispose()
+        if ((o as THREE.Sprite).isSprite) {
+          const sm = (o as THREE.Sprite).material
+          sm.map?.dispose()
+          sm.dispose()
+        }
+      })
+      disposables.forEach((d) => d.dispose())
+      renderer.dispose()
+      renderer.domElement.remove()
+    },
+  }
+  // Dev-only handle for debugging; stripped from production builds.
+  if (import.meta.env.DEV) {
+    handle._debug = { teleport: (tx: number, ty: number) => player.place(tx + 0.5, ty + 0.75), openGates: (n: number) => openGates(n, true), interact }
+    ;(window as unknown as { __ut3d?: unknown }).__ut3d = handle
+  }
+  return handle
+}

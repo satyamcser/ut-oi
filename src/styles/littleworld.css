@@ -720,3 +720,15 @@
 .live-bar > span {
   white-space: nowrap;
 }
+
+/* ---------- 3D street ---------- */
+.canvas-3d {
+  display: block;
+  width: 100% !important;
+  height: 100% !important;
+  touch-action: none;
+}
+.hud-view {
+  font-family: var(--pixel);
+  font-size: 0.95rem;
+}

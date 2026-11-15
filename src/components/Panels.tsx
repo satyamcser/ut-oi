@@ -259,6 +259,71 @@ export function ZonePanel({
   )
 }
 
+/**
+ * Downloads everything the two of you share as one JSON file. Read-only: it
+ * writes nothing to the database. Photos: the most recent 30 (what the photo
+ * corner loads).
+ */
+function BackupButton() {
+  const w = useWorld()
+  const { toast } = useSettings()
+  const [busy, setBusy] = useState(false)
+  const run = async () => {
+    setBusy(true)
+    try {
+      const photos = await new Promise<unknown[]>((resolve) => {
+        let off: (() => void) | null = null
+        const timer = setTimeout(() => (off?.(), resolve([])), 8000)
+        off = w.backend.watchPhotos(
+          (list) => {
+            clearTimeout(timer)
+            setTimeout(() => off?.(), 0)
+            resolve(list)
+          },
+          () => {
+            clearTimeout(timer)
+            setTimeout(() => off?.(), 0)
+            resolve([])
+          },
+        )
+      })
+      const backup = {
+        app: 'ut-oi',
+        exportedAt: new Date().toISOString(),
+        players: w.players,
+        scores: w.scores,
+        postcards: w.postcards,
+        replies: w.replies,
+        moments: w.moments,
+        stories: w.stories,
+        cafeBoard: w.cafe,
+        languageChallenges: w.langs,
+        friendlyChallenges: w.friendly,
+        sharedWorld: w.world,
+        photos,
+      }
+      const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' })
+      const a = document.createElement('a')
+      a.href = URL.createObjectURL(blob)
+      a.download = `ut-oi-backup-${new Date().toISOString().slice(0, 10)}.json`
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      setTimeout(() => URL.revokeObjectURL(a.href), 2000)
+      toast('Backup downloaded. Keep it somewhere safe — it contains your private notes.', 'good')
+    } catch (e) {
+      toast(`Backup failed: ${friendlyError(e)}`, 'error')
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <button className="btn" disabled={busy} onClick={() => void run()}>
+      {busy ? 'Preparing backup…' : '⬇ Download a backup of our little world'}
+    </button>
+  )
+}
+
 /** A joke scorecard for each other — never academic, never about English. Sent as a postcard. */
 function Scorecard() {
   const { backend, user, role, partner } = useWorld()
@@ -463,6 +528,7 @@ export function SettingsPanel({
           {sync.kind === 'demo' ? 'demo — nothing leaves this tab' : sync.kind === 'offline' ? 'offline — changes wait until you’re back' : `online · last synced ${timeAgo(sync.lastSynced)}`}
         </li>
       </ul>
+      <BackupButton />
       <div className="row">
         <button
           className="btn btn-ghost danger"

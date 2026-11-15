@@ -40,13 +40,16 @@ type Overlay =
   | null
 
 type GameModule = typeof import('../game/createGame')
+type Mounted = { kind: '2d'; g: Phaser.Game; mod: GameModule } | { kind: '3d'; h: import('../game3d/createGame3d').Game3D }
 
 export function GameView() {
   const world = useWorld()
   const { me, partner, role, user, scores, sync, backend, unlock, updateMe } = world
-  const { play, reduced, toast } = useSettings()
+  const { play, reduced, toast, settings, setSettings } = useSettings()
+  const view = settings.view
   const host = useRef<HTMLDivElement>(null)
-  const game = useRef<{ g: Phaser.Game; mod: GameModule } | null>(null)
+  const game = useRef<Mounted | null>(null)
+  const pendingPaw = useRef(false)
   const [ready, setReady] = useState(false)
   const [overlay, setOverlay] = useState<Overlay>(null)
   const [dialogue, setDialogue] = useState<{ lines: Line[]; i: number; then?: () => void } | null>(null)
@@ -179,15 +182,16 @@ export function GameView() {
   useEffect(() => {
     let cancelled = false
     let created: Phaser.Game | null = null
+    let created3d: import('../game3d/createGame3d').Game3D | null = null
+    setReady(false)
     void (async () => {
       try {
         await Promise.race([document.fonts.load('16px "Tiny5"'), new Promise((r) => setTimeout(r, 1500))])
       } catch {
         /* fonts are optional */
       }
-      const mod = await import('../game/createGame')
-      if (cancelled || !host.current || !me || !role) return
-      created = mod.createGame(host.current, {
+      if (!me || !role) return
+      const data = {
         avatar: me.avatar,
         role,
         other: partner ? { cfg: partner.avatar, role: partner.role } : null,
@@ -195,14 +199,35 @@ export function GameView() {
         reduced,
         firstVisit: firstVisit.current,
         chapter,
-      })
-      game.current = { g: created, mod }
+      }
+      if (view === '3d') {
+        try {
+          const mod3 = await import('../game3d/createGame3d')
+          if (cancelled || !host.current) return
+          created3d = mod3.createGame3d(host.current, data)
+          game.current = { kind: '3d', h: created3d }
+          return
+        } catch {
+          // No WebGL (or it failed): quietly fall back to the 2D street.
+          if (cancelled) return
+          toast('3D isn’t available on this device — showing the 2D street.', 'info')
+          setSettings({ view: '2d' })
+          return
+        }
+      }
+      const mod = await import('../game/createGame')
+      if (cancelled || !host.current) return
+      created = mod.createGame(host.current, data)
+      game.current = { kind: '2d', g: created, mod }
     })()
     const off = bus.on('ready', () => setReady(true))
     // Resize the canvas the moment the screen changes (rotation, window resize).
     const ro = new ResizeObserver(() => {
       const el = host.current
-      if (created && el && el.clientWidth > 0) created.scale.resize(el.clientWidth, el.clientHeight)
+      if (el && el.clientWidth > 0) {
+        created?.scale.resize(el.clientWidth, el.clientHeight)
+        created3d?.resize(el.clientWidth, el.clientHeight)
+      }
     })
     if (host.current) ro.observe(host.current)
     return () => {
@@ -210,10 +235,11 @@ export function GameView() {
       off()
       ro.disconnect()
       created?.destroy(true)
+      created3d?.destroy()
       game.current = null
     }
-    // Created once; later changes are pushed through the bus below.
-  }, [])
+    // Created once per view (2D/3D); later changes are pushed through the bus below.
+  }, [view])
 
   useEffect(() => {
     if (ready && me && role) bus.emit('avatar', { cfg: me.avatar, role })
@@ -335,15 +361,29 @@ export function GameView() {
 
   const startPawprints = () => {
     if (!game.current || !role) return
+    if (game.current.kind === '3d') {
+      // The pawprint maze is a 2D mini-game: hop to the 2D street and start it there.
+      pendingPaw.current = true
+      setOverlay(null)
+      toast('The pawprint investigation happens in 2D — switching for this one.', 'info')
+      setSettings({ view: '2d' })
+      return
+    }
     setPaw({ found: 0, seconds: 75, artifact: false, ended: false, quit: false })
     pawSave.reset()
     setOverlay({ k: 'paw' })
     game.current.mod.startPawprints(game.current.g, { role, reduced })
   }
   const endPawprints = () => {
-    if (game.current) game.current.mod.endPawprints(game.current.g)
+    if (game.current?.kind === '2d') game.current.mod.endPawprints(game.current.g)
     setOverlay(null)
   }
+  useEffect(() => {
+    if (ready && pendingPaw.current && game.current?.kind === '2d') {
+      pendingPaw.current = false
+      startPawprints()
+    }
+  })
 
   // ---- D-pad ----
   const dpad = (dx: number, dy: number) => (e: RPointerEvent) => {
@@ -389,6 +429,14 @@ export function GameView() {
           {sync.kind === 'demo' ? 'DEMO · not saved' : sync.kind === 'offline' ? 'Offline · not syncing' : `Synced ${timeAgo(sync.lastSynced)}`}
         </span>
         <span className="hud-actions" hidden={overlay?.k === 'paw'}>
+          <button
+            className="hud-btn hud-view"
+            onClick={() => setSettings({ view: view === '3d' ? '2d' : '3d' })}
+            aria-label={view === '3d' ? 'Switch to the 2D street' : 'Switch to the 3D street'}
+            title={view === '3d' ? '2D view' : '3D view'}
+          >
+            {view === '3d' ? '2D' : '3D'}
+          </button>
           <button className={`hud-btn ${sharing ? 'hud-live-on' : ''}`} onClick={() => void toggleLive()} aria-pressed={sharing} aria-label={sharing ? 'Walking together live: on' : 'Walk together live: off'} title="Walk together live">
             👣
           </button>
