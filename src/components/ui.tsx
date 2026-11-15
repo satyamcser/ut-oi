@@ -21,18 +21,23 @@ export function Sheet({
   closeLabel?: string
 }) {
   const ref = useRef<HTMLDivElement>(null)
+  // Parents pass a fresh onClose on every render. Keep the latest in a ref so the
+  // focus setup below runs ONCE per opening — re-running it on every re-render
+  // stole focus from text boxes onto the ✕ button, and the next Space/Enter closed the sheet.
+  const close = useRef(onClose)
+  close.current = onClose
   useEffect(() => {
     const prev = document.activeElement as HTMLElement | null
     ref.current?.querySelector<HTMLElement>('[data-autofocus], button, input, textarea, [href]')?.focus()
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
+      if (e.key === 'Escape') close.current()
     }
     window.addEventListener('keydown', onKey)
     return () => {
       window.removeEventListener('keydown', onKey)
       prev?.focus?.()
     }
-  }, [onClose])
+  }, [])
   return (
     <div className="sheet-backdrop" onClick={onClose}>
       <div ref={ref} className={`sheet sheet-${tone} ${wide ? 'sheet-wide' : ''}`} role="dialog" aria-modal="true" aria-label={title} onClick={(e) => e.stopPropagation()}>
