@@ -14,6 +14,8 @@ import { buildHanoiMap, type HanoiMap, type SpotDef } from '../game/map/hanoiMap
 import { facingOf, findPath, type Pt } from '../game/systems/movement'
 import { Cat, disposeFigureMaterials, Husky, Person } from './figures'
 import { rainyDay, skyAt } from './sky'
+import { createPaw3d, type Paw3D } from './pawprints3d'
+import { textSprite } from './util'
 
 export interface Game3DData {
   avatar: AvatarConfig
@@ -28,6 +30,9 @@ export interface Game3DData {
 export interface Game3D {
   destroy(): void
   resize(w: number, h: number): void
+  /** The pawprint investigation, in 3D. Emits the same bus events as the 2D scene. */
+  startPawprints(d: { role: Role; reduced: boolean }): void
+  endPawprints(): void
 }
 
 const SPEED = 4.2 // tiles per second
@@ -52,33 +57,6 @@ const C = {
   amber: '#EAA84C',
   navy: '#323E64',
   ink: '#2B2230',
-}
-
-// ------------------------------------------------------------------ small helpers
-
-function textSprite(text: string, size = 28, color = '#FFF8E8'): THREE.Sprite {
-  const ascii = /^[\x20-\x7E]+$/.test(text)
-  const font = `${size}px ${ascii ? 'Tiny5, monospace' : 'system-ui, sans-serif'}`
-  const c = document.createElement('canvas')
-  const ctx = c.getContext('2d')!
-  ctx.font = font
-  const w = Math.ceil(ctx.measureText(text).width) + 16
-  c.width = w
-  c.height = size + 16
-  ctx.font = font
-  ctx.textBaseline = 'middle'
-  ctx.lineWidth = 6
-  ctx.strokeStyle = C.ink
-  ctx.fillStyle = color
-  ctx.strokeText(text, 8, c.height / 2)
-  ctx.fillText(text, 8, c.height / 2)
-  const tex = new THREE.CanvasTexture(c)
-  tex.colorSpace = THREE.SRGBColorSpace
-  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }))
-  const h = 0.45
-  s.scale.set((w / c.height) * h, h, 1)
-  s.center.set(0.5, 0)
-  return s
 }
 
 // ------------------------------------------------------------------ the game
@@ -428,6 +406,7 @@ export function createGame3d(host: HTMLElement, data: Game3DData): Game3D {
   }
 
   // ---- characters (low-poly 3D, built from the avatar choices)
+  let currentAvatar = { cfg: data.avatar, role: data.role }
   const player = new Person(scene, data.avatar, data.role)
   player.place(map.start.x + 0.5, map.start.y + 0.75)
   player.facing = 1
@@ -648,7 +627,10 @@ export function createGame3d(host: HTMLElement, data: Game3DData): Game3D {
     if (typingInForm()) return
     const k = e.key.toLowerCase()
     keys.add(k)
-    if ((k === 'e' || k === 'enter' || k === ' ') && !e.repeat) pressInteract()
+    if ((k === 'e' || k === 'enter' || k === ' ') && !e.repeat) {
+      if (paw) paw.press()
+      else pressInteract()
+    }
   }
   const onKeyUp = (e: KeyboardEvent) => keys.delete(e.key.toLowerCase())
   const onBlur = () => keys.clear()
@@ -661,9 +643,10 @@ export function createGame3d(host: HTMLElement, data: Game3DData): Game3D {
   const ndc = new THREE.Vector2()
   const hit = new THREE.Vector3()
   const onPointer = (e: PointerEvent) => {
-    if (paused) return
     const r = renderer.domElement.getBoundingClientRect()
     ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1)
+    if (paw) return void paw.pointer(ndc)
+    if (paused) return
     ray.setFromCamera(ndc, camera)
     // prefer a character sprite under the finger
     const targets = [simba.group, ...(other && live ? [other.group] : [])]
@@ -689,13 +672,17 @@ export function createGame3d(host: HTMLElement, data: Game3DData): Game3D {
       dpad = d
       if (d.dx || d.dy) path = []
     }),
-    bus.on('press', pressInteract),
+    bus.on('press', () => (paw ? paw.press() : pressInteract())),
+    bus.on('pawQuit', () => paw?.quit()),
     bus.on('pause', (p) => {
       paused = p
       if (p) stop()
     }),
     bus.on('reduced', (r) => (reduced = r)),
-    bus.on('avatar', ({ cfg, role }) => player.setAvatar(cfg, role)),
+    bus.on('avatar', ({ cfg, role }) => {
+      currentAvatar = { cfg, role }
+      player.setAvatar(cfg, role)
+    }),
     bus.on('other', (o) => placeOther(o)),
     bus.on('pieces', hidePieces),
     bus.on('goto', (zone: ZoneId) => {
@@ -800,12 +787,27 @@ export function createGame3d(host: HTMLElement, data: Game3DData): Game3D {
   let posAt = 0
   let lastSent = { x: -1, y: -1, dir: -1 }
   let readySent = false
+  let paw: Paw3D | null = null
   const tick = (now: number) => {
     raf = requestAnimationFrame(tick)
     const dt = Math.min(0.05, (now - last) / 1000)
     last = now
     if (document.hidden) return
     clock += dt
+
+    if (paw) {
+      let ix = 0
+      let iz = 0
+      if (keys.has('arrowleft') || keys.has('a')) ix -= 1
+      if (keys.has('arrowright') || keys.has('d')) ix += 1
+      if (keys.has('arrowup') || keys.has('w')) iz -= 1
+      if (keys.has('arrowdown') || keys.has('s')) iz += 1
+      paw.update(dt, { dx: Math.max(-1, Math.min(1, ix + dpad.dx)), dz: Math.max(-1, Math.min(1, iz + dpad.dy)) })
+      renderer.render(paw.scene, paw.camera)
+      return
+    }
+    // A panel covers the street: keep the last frame and save the phone's battery.
+    if (paused && readySent) return
 
     // player movement
     let dx = 0
@@ -998,9 +1000,21 @@ export function createGame3d(host: HTMLElement, data: Game3DData): Game3D {
       renderer.setSize(w, h)
       camera.aspect = w / h
       camera.updateProjectionMatrix()
+      paw?.resize(w / h)
+    },
+    startPawprints(d) {
+      paw?.dispose()
+      keys.clear()
+      paw = createPaw3d({ avatar: currentAvatar.cfg, role: d.role, reduced: d.reduced, aspect: camera.aspect })
+    },
+    endPawprints() {
+      paw?.dispose()
+      paw = null
+      keys.clear()
     },
     destroy() {
       cancelAnimationFrame(raf)
+      paw?.dispose()
       offs.forEach((o) => o())
       window.removeEventListener('keydown', onKeyDown)
       window.removeEventListener('keyup', onKeyUp)

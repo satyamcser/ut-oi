@@ -732,3 +732,47 @@
   font-family: var(--pixel);
   font-size: 0.95rem;
 }
+
+/* ---------- 3D moments ---------- */
+.lw-3d-host {
+  position: absolute;
+  inset: 0;
+}
+.lw-canvas3d {
+  display: block;
+  width: 100% !important;
+  height: 100% !important;
+}
+.lw-bubble3d {
+  position: absolute;
+  top: 5%;
+  z-index: 2;
+  max-width: 44%;
+  margin: 0;
+  padding: 3px 7px;
+  border: 2px solid var(--ink);
+  border-radius: 8px;
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 0.72rem;
+  line-height: 1.3;
+  animation: lw-fade 0.4s 0.3s both;
+}
+.lw-bubble3d.left {
+  left: 4%;
+}
+.lw-bubble3d.right {
+  right: 4%;
+}
+.lw-bubble3d.to {
+  background: #f6e6f0;
+  animation-delay: 1.5s;
+}
+.lw-stage.is-3d .lw-preview-tag {
+  top: auto;
+  bottom: 6px;
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  font-size: 0.62rem;
+}

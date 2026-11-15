@@ -344,8 +344,11 @@ export function Stage({
   still?: boolean
   simba?: string | null
 }) {
-  const { reduced: sysReduced } = useSettings()
+  const { reduced: sysReduced, settings } = useSettings()
   const reduced = sysReduced || Boolean(still)
+  const [failed3d, setFailed3d] = useState(false)
+  // 3D only for the live scene in 3D view; saved album cards stay as still 2D pictures.
+  const use3d = settings.view === '3d' && !still && !failed3d
   const pose: Pose = play ? POSE[play.type] : 'idle'
   const walking = pose === 'walk' || pose === 'hand'
   const dirFor = (r: Role): { dir: 0 | 1 | 2; flip: boolean } => {
@@ -363,9 +366,21 @@ export function Stage({
 
   return (
     <figure className="lw-figure" key={play ? `${play.type}-${play.variant}-${play.line}` : 'idle'}>
-    <div className={`lw-stage scene-${scene} pose-${pose} ${variantClass} ${reduced ? 'still' : ''}`}>
-      <Backdrop scene={scene} />
-      {(['satyam', 'ut'] as Role[]).map((r) => {
+    <div className={`lw-stage scene-${scene} pose-${pose} ${variantClass} ${reduced ? 'still' : ''} ${use3d ? 'is-3d' : ''}`}>
+      {use3d && (
+        <>
+          <Stage3DCanvas scene={scene} play={play} avatars={avatars} simba={Boolean(simba)} reduced={reduced} onFail={() => setFailed3d(true)} />
+          {play?.line && <p className={`lw-bubble3d ${play.fromRole === 'satyam' ? 'left' : 'right'}`}>{play.line}</p>}
+          {play && recipient && (play.reply || emote) && (
+            <p className={`lw-bubble3d to ${recipient === 'satyam' ? 'left' : 'right'}`}>
+              {emote && <span className="lw-emote">{emote} </span>}
+              {play.reply}
+            </p>
+          )}
+        </>
+      )}
+      {!use3d && <Backdrop scene={scene} />}
+      {!use3d && (['satyam', 'ut'] as Role[]).map((r) => {
         const { dir, flip } = dirFor(r)
         return (
           <div key={r} className={`lw-av av-${r} ${flip ? 'flip' : ''}`}>
@@ -398,7 +413,7 @@ export function Stage({
           ))}
         </div>
       )}
-      {showSimba && (
+      {showSimba && !use3d && (
         <div className="lw-simba" aria-hidden="true">
           <SimbaSprite />
         </div>
@@ -412,6 +427,55 @@ export function Stage({
       )}
     </figure>
   )
+}
+
+/** The 3D diorama for a moment (lazy-loaded; falls back to 2D if WebGL isn't available). */
+function Stage3DCanvas({
+  scene,
+  play,
+  avatars,
+  simba,
+  reduced,
+  onFail,
+}: {
+  scene: SceneId
+  play: Play | null
+  avatars: Record<Role, AvatarConfig>
+  simba: boolean
+  reduced: boolean
+  onFail: () => void
+}) {
+  const host = useRef<HTMLDivElement>(null)
+  const inst = useRef<import('../game3d/stage3d').Stage3D | null>(null)
+  const latest = useRef({ play, simba })
+  latest.current = { play, simba }
+  const avatarKey = JSON.stringify(avatars)
+  useEffect(() => {
+    let alive = true
+    let ro: ResizeObserver | null = null
+    void import('../game3d/stage3d')
+      .then((m) => {
+        if (!alive || !host.current) return
+        const h = m.createStage3d(host.current, { scene, avatars, reduced })
+        inst.current = h
+        const p = latest.current.play
+        h.setPlay(p ? { type: p.type, variant: p.variant, fromRole: p.fromRole } : null, latest.current.simba)
+        ro = new ResizeObserver(() => host.current && h.resize(host.current.clientWidth, host.current.clientHeight))
+        ro.observe(host.current)
+      })
+      .catch(() => alive && onFail())
+    return () => {
+      alive = false
+      ro?.disconnect()
+      inst.current?.destroy()
+      inst.current = null
+    }
+    // rebuilt only when the place, the looks or motion preference change
+  }, [scene, avatarKey, reduced])
+  useEffect(() => {
+    inst.current?.setPlay(play ? { type: play.type, variant: play.variant, fromRole: play.fromRole } : null, simba)
+  }, [play, simba])
+  return <div ref={host} className="lw-3d-host" aria-hidden="true" />
 }
 
 export function MemoryCard({ m, avatars }: { m: Moment; avatars: Record<Role, AvatarConfig> }) {

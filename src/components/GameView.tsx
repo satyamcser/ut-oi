@@ -49,7 +49,6 @@ export function GameView() {
   const view = settings.view
   const host = useRef<HTMLDivElement>(null)
   const game = useRef<Mounted | null>(null)
-  const pendingPaw = useRef(false)
   const [ready, setReady] = useState(false)
   const [overlay, setOverlay] = useState<Overlay>(null)
   const [dialogue, setDialogue] = useState<{ lines: Line[]; i: number; then?: () => void } | null>(null)
@@ -361,29 +360,17 @@ export function GameView() {
 
   const startPawprints = () => {
     if (!game.current || !role) return
-    if (game.current.kind === '3d') {
-      // The pawprint maze is a 2D mini-game: hop to the 2D street and start it there.
-      pendingPaw.current = true
-      setOverlay(null)
-      toast('The pawprint investigation happens in 2D — switching for this one.', 'info')
-      setSettings({ view: '2d' })
-      return
-    }
     setPaw({ found: 0, seconds: 75, artifact: false, ended: false, quit: false })
     pawSave.reset()
     setOverlay({ k: 'paw' })
-    game.current.mod.startPawprints(game.current.g, { role, reduced })
+    if (game.current.kind === '3d') game.current.h.startPawprints({ role, reduced })
+    else game.current.mod.startPawprints(game.current.g, { role, reduced })
   }
   const endPawprints = () => {
     if (game.current?.kind === '2d') game.current.mod.endPawprints(game.current.g)
+    else game.current?.h.endPawprints()
     setOverlay(null)
   }
-  useEffect(() => {
-    if (ready && pendingPaw.current && game.current?.kind === '2d') {
-      pendingPaw.current = false
-      startPawprints()
-    }
-  })
 
   // ---- D-pad ----
   const dpad = (dx: number, dy: number) => (e: RPointerEvent) => {

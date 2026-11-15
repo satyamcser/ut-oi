@@ -45,6 +45,13 @@ export class Person {
   z = 0
   facing = 0
   walking = false
+  /** Poses for little scenes (all optional; 0 = neutral). */
+  faceAngle: number | null = null // overrides facing (radians)
+  armsForward = 0 // raise both arms forward (hug)
+  armsUp = 0 // raise both arms out to the sides (silly dance)
+  lean = 0 // lean forward (kiss)
+  sway = 0 // tilt side to side (slow dance)
+  lift = 0 // hop off the ground
   private body = new THREE.Group()
   private legL = new THREE.Group()
   private legR = new THREE.Group()
@@ -131,21 +138,32 @@ export class Person {
 
   animate(dt: number, reduced: boolean) {
     // turn smoothly toward the facing direction
-    const target = FACING_ANGLE[this.facing] ?? 0
+    const target = this.faceAngle ?? FACING_ANGLE[this.facing] ?? 0
     this.group.rotation.y += shortest(this.group.rotation.y, target) * Math.min(1, dt * 12)
+    const ease = Math.min(1, dt * 10)
+    const towards = (cur: number, to: number) => cur + (to - cur) * ease
+    const armX = -this.armsForward
     if (this.walking && !reduced) {
       this.phase += dt * 11
       const s = Math.sin(this.phase)
       this.legL.rotation.x = s * 0.6
       this.legR.rotation.x = -s * 0.6
-      this.armL.rotation.x = -s * 0.5
-      this.armR.rotation.x = s * 0.5
+      this.armL.rotation.x = armX - s * 0.5
+      this.armR.rotation.x = armX + s * 0.5
       this.body.position.y = Math.abs(Math.cos(this.phase)) * 0.04
     } else {
       this.phase += dt * 2
-      for (const g of [this.legL, this.legR, this.armL, this.armR]) g.rotation.x *= 1 - Math.min(1, dt * 10)
+      this.legL.rotation.x = towards(this.legL.rotation.x, 0)
+      this.legR.rotation.x = towards(this.legR.rotation.x, 0)
+      this.armL.rotation.x = towards(this.armL.rotation.x, armX)
+      this.armR.rotation.x = towards(this.armR.rotation.x, armX)
       this.body.position.y = reduced ? 0 : Math.sin(this.phase) * 0.012
     }
+    this.armL.rotation.z = towards(this.armL.rotation.z, -this.armsUp)
+    this.armR.rotation.z = towards(this.armR.rotation.z, this.armsUp)
+    this.body.rotation.x = towards(this.body.rotation.x, this.lean)
+    this.body.rotation.z = towards(this.body.rotation.z, this.sway)
+    this.group.position.y = this.lift
   }
 
   dispose(scene: THREE.Scene) {
@@ -197,6 +215,10 @@ export class Husky {
     this.group.position.set(x, 0, z)
   }
 
+  setVisible(v: boolean) {
+    this.group.visible = v
+  }
+
   doSpin() {
     this.spin = 0.9
   }
@@ -243,6 +265,10 @@ export class Cat {
 
   place(x: number, z: number) {
     this.group.position.set(x, 0, z)
+  }
+
+  get position() {
+    return this.group.position
   }
 
   animate(dt: number, eyeOpen: boolean, reduced: boolean) {
