@@ -112,7 +112,14 @@ export class Person {
     // hair
     block(this.body, 0.46, 0.13, 0.46, hair, 0, 1.47, 0)
     block(this.body, 0.46, 0.08, 0.06, hair, 0, 1.39, 0.21) // fringe
-    if (cfg.hair === 1) block(this.body, 0.46, 0.66, 0.1, hair, 0, 1.12, -0.22) // long
+    if (cfg.hair === 1) {
+      // long: falls down the back past the shoulders, and frames the face from the front too
+      block(this.body, 0.48, 0.74, 0.1, hair, 0, 1.08, -0.22)
+      block(this.body, 0.07, 0.62, 0.38, hair, -0.24, 1.15, -0.02)
+      block(this.body, 0.07, 0.62, 0.38, hair, 0.24, 1.15, -0.02)
+      block(this.body, 0.1, 0.32, 0.1, hair, -0.19, 0.86, 0.13) // strands over the shoulders
+      block(this.body, 0.1, 0.32, 0.1, hair, 0.19, 0.86, 0.13)
+    }
     else block(this.body, 0.46, 0.3, 0.08, hair, 0, 1.3, -0.22)
     if (cfg.hair === 2) {
       // bob
