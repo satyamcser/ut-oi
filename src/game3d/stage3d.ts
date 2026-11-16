@@ -21,9 +21,9 @@ export interface Stage3D {
 
 const ease = (x: number) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x))
 
-export function createStage3d(host: HTMLElement, opts: { scene: SceneId; avatars: Record<Role, AvatarConfig>; reduced: boolean }): Stage3D {
+export function createStage3d(host: HTMLElement, opts: { scene: SceneId; avatars: Record<Role, AvatarConfig>; reduced: boolean; light?: boolean }): Stage3D {
   const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'low-power' })
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5))
+  renderer.setPixelRatio(opts.light ? 1 : Math.min(window.devicePixelRatio || 1, 1.5))
   renderer.setSize(host.clientWidth || 320, host.clientHeight || 180)
   renderer.shadowMap.enabled = true
   renderer.shadowMap.type = THREE.PCFSoftShadowMap
@@ -37,7 +37,7 @@ export function createStage3d(host: HTMLElement, opts: { scene: SceneId; avatars
   const hemi = new THREE.HemisphereLight('#FCE3D0', '#3E4A78', 1.2)
   const sun = new THREE.DirectionalLight('#FFE2BC', 1.4)
   sun.position.set(-3, 6, 4)
-  sun.castShadow = true
+  sun.castShadow = !opts.light
   sun.shadow.mapSize.set(512, 512)
   Object.assign(sun.shadow.camera, { left: -5, right: 5, top: 5, bottom: -5, near: 0.5, far: 20 })
   scene.add(hemi, sun)

@@ -136,17 +136,6 @@ export const ECHO_LINES: Record<Role, string[]> = {
   ut: ['Satyam ơi! The coffee debt is still open.', 'Satyam ơi! The cat has reviewed your homework.', 'Satyam ơi! Hope today was kind to you.'],
 }
 
-/** The talk noticeboard. Once the date passes it becomes a memory, not a countdown. */
-export const TALK = {
-  date: '2026-11-14',
-  label: '14 Nov 2026 · Thai Nguyen · Satyam’s Physical AI talk',
-  url: 'https://pai.quanrobotics.org',
-}
-
-export function talkStatus(now = new Date()): string {
-  const day = new Date(`${TALK.date}T23:59:59+07:00`)
-  return now.getTime() <= day.getTime() ? 'On the noticeboard: Satyam’s Hanoi side quest.' : 'A pinned memory from Satyam’s Hanoi side quest.'
-}
 
 export const PIECE_HINTS: Record<ZoneId, string> = {
   cafe: 'Something glints under a little red stool.',

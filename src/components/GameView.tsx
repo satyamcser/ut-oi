@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent as RPointerEvent } from 'react'
 import type Phaser from 'phaser'
-import { CAT_LINES, FIRST_CAFE, MISC, SIMBA_LINES, TITLE, ZONE_INTRO, type Line } from '../content/dialogue'
+import { CAT_LINES, FIRST_CAFE, MISC, TITLE, ZONE_INTRO, type Line } from '../content/dialogue'
 import { PIECE_IDS, type GameId, type PieceId, type ZoneId } from '../content/ids'
 import type { Direction } from '../content/phrases'
 import { friendlyError } from '../data/backend'
@@ -17,7 +17,9 @@ import { LanguageAcademy } from './games/LanguageAcademy'
 import { MatchaMission } from './games/MatchaMission'
 import { PresentationRescue } from './games/PresentationRescue'
 import { SaveLine, useScoreSave } from './games/GameFrame'
-import { EndingView, LetterView, QuestMap, SettingsPanel, ZonePanel } from './Panels'
+import { downloadDataUrl, LANTERN_MARK, LanternSheet, polaroid, SimbaCorner } from './Extras'
+import { districtAt } from '../game/map/hanoiMap'
+import { EndingView, LetterView, NoticeBoard, QuestMap, SettingsPanel, ZonePanel } from './Panels'
 import { Passport } from './Passport'
 import { LittleWorld, useMomentNews } from './LittleWorld'
 import { PostcardStudio } from './PostcardStudio'
@@ -37,6 +39,8 @@ type Overlay =
   | { k: 'avatar' }
   | { k: 'notice' }
   | { k: 'paw' }
+  | { k: 'lantern' }
+  | { k: 'simba' }
   | null
 
 type GameModule = typeof import('../game/createGame')
@@ -90,6 +94,22 @@ export function GameView() {
   useEffect(() => {
     if (ready) bus.emit('chapter', chapter)
   }, [ready, chapter])
+  useEffect(() => {
+    if (ready) bus.emit('quality', settings.quality)
+  }, [ready, settings.quality])
+  // wishes on the river: the newest lantern postcards
+  const lanternKey = world.postcards
+    .filter((p) => p.text.startsWith(LANTERN_MARK))
+    .slice(0, 14)
+    .map((p) => p.id)
+    .join(',')
+  useEffect(() => {
+    if (!ready) return
+    bus.emit(
+      'lanterns',
+      world.postcards.filter((p) => p.text.startsWith(LANTERN_MARK)).slice(0, 14).map((p) => ({ id: p.id, text: p.text.slice(LANTERN_MARK.length) })),
+    )
+  }, [ready, lanternKey])
 
   // ---- live walking together: opt-in, reciprocal ----
   const [myPresence, setMyPresence] = useState<Presence | null>(null)
@@ -147,6 +167,26 @@ export function GameView() {
     },
     [sharing, pushPresence, play, toast],
   )
+  // ---- photo booth: a framed picture of the street, saved on this device only
+  const takePhoto = async () => {
+    const g = game.current
+    if (!g) return
+    play('paper')
+    try {
+      const raw =
+        g.kind === '3d'
+          ? g.h.snapshot()
+          : await new Promise<string>((res) => g.g.renderer.snapshot((img) => res((img as HTMLImageElement).src)))
+      const where = districtAt(Math.floor(pos.current.x / 16), Math.floor((pos.current.y - 3) / 16))
+      const when = new Date().toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
+      const framed = await polaroid(raw, `Út ơi! · ${where} · ${when}`)
+      downloadDataUrl(framed, `ut-oi-${new Date().toISOString().slice(0, 10)}.png`)
+      toast('Photo saved to your device. 📸', 'good')
+    } catch {
+      toast('The camera jammed. Try again in a moment.', 'error')
+    }
+  }
+
   const toggleLive = async () => {
     if (!user) return
     if (!sharing) {
@@ -171,7 +211,6 @@ export function GameView() {
   }
   const bellCount = useRef(0)
   const catLine = useRef(0)
-  const simbaLine = useRef(0)
   const firstVisit = useRef(Boolean(me && me.visited.length === 0))
   const [showTutorial, setShowTutorial] = useState(firstVisit.current)
 
@@ -198,6 +237,7 @@ export function GameView() {
         reduced,
         firstVisit: firstVisit.current,
         chapter,
+        quality: settings.quality,
       }
       if (view === '3d') {
         try {
@@ -326,8 +366,11 @@ export function GameView() {
             return
           case 'simba':
             play('woof')
-            say(SIMBA_LINES[simbaLine.current++ % SIMBA_LINES.length])
+            setOverlay({ k: 'simba' })
             void unlock({ egg: 'simba_spins' })
+            return
+          case 'lantern':
+            setOverlay({ k: 'lantern' })
             return
           case 'koi':
             toast(MISC.koi)
@@ -416,6 +459,9 @@ export function GameView() {
           {sync.kind === 'demo' ? 'DEMO · not saved' : sync.kind === 'offline' ? 'Offline · not syncing' : `Synced ${timeAgo(sync.lastSynced)}`}
         </span>
         <span className="hud-actions" hidden={overlay?.k === 'paw'}>
+          <button className="hud-btn" onClick={() => void takePhoto()} aria-label="Photo booth: save a picture" title="Photo booth">
+            📸
+          </button>
           <button
             className="hud-btn hud-view"
             onClick={() => setSettings({ view: view === '3d' ? '2d' : '3d' })}
@@ -608,16 +654,19 @@ export function GameView() {
       )}
       {overlay?.k === 'letter' && <LetterView onClose={() => setOverlay(null)} />}
       {overlay?.k === 'ending' && <EndingView onClose={() => setOverlay(null)} />}
-      {overlay?.k === 'notice' && (
-        <Sheet title="Noticeboard" onClose={() => setOverlay(null)}>
-          <div className="pinned big">
-            <strong>📌 14 Nov 2026 · Thai Nguyen · Satyam’s Physical AI talk</strong>
-            <span>Satyam’s Hanoi side quest. A robot senses, decides and acts; the researcher mostly drinks coffee.</span>
-            <a href="https://pai.quanrobotics.org" target="_blank" rel="noopener noreferrer">
-              Visit event page
-            </a>
-          </div>
-        </Sheet>
+      {overlay?.k === 'notice' && <NoticeBoard onClose={() => setOverlay(null)} />}
+      {overlay?.k === 'lantern' && <LanternSheet onClose={() => setOverlay(null)} />}
+      {overlay?.k === 'simba' && (
+        <SimbaCorner
+          onClose={() => setOverlay(null)}
+          onTrick={(t, reply) => {
+            setOverlay(null)
+            play('woof')
+            toast(reply, 'good')
+            // let the panel close first so the trick is visible
+            setTimeout(() => bus.emit('simbaAction', t), 120)
+          }}
+        />
       )}
       {overlay?.k === 'avatar' && (
         <Sheet title="Wardrobe" onClose={() => setOverlay(null)}>

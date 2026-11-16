@@ -16,6 +16,8 @@ import { Cat, disposeFigureMaterials, Husky, Person } from './figures'
 import { rainyDay, skyAt } from './sky'
 import { createPaw3d, type Paw3D } from './pawprints3d'
 import { textSprite } from './util'
+import { festivalAt, type FestivalId } from '../content/festivals'
+import { addFestival, type FestivalDecor } from './festival3d'
 
 export interface Game3DData {
   avatar: AvatarConfig
@@ -25,6 +27,7 @@ export interface Game3DData {
   reduced: boolean
   firstVisit: boolean
   chapter: number
+  quality: 'auto' | 'light' | 'pretty'
 }
 
 export interface Game3D {
@@ -32,6 +35,8 @@ export interface Game3D {
   resize(w: number, h: number): void
   /** The pawprint investigation, in 3D. Emits the same bus events as the 2D scene. */
   startPawprints(d: { role: Role; reduced: boolean }): void
+  /** A picture of the current view (PNG data URL) for the photo booth. */
+  snapshot(): string
   endPawprints(): void
 }
 
@@ -494,10 +499,12 @@ export function createGame3d(host: HTMLElement, data: Game3DData): Game3D {
   for (let i = 0; i < DROPS; i++) drop(i, map.start.x, map.start.y, true)
 
   let hourOverride: number | null = null
+  let nightNow = 0
   const applySky = () => {
     const now = new Date()
     const hour = hourOverride ?? now.getHours() + now.getMinutes() / 60
     const k = skyAt(hour)
+    nightNow = k.night
     const skyCol = new THREE.Color(k.sky)
     if (raining) skyCol.lerp(new THREE.Color('#8D96A8'), 0.45)
     scene.background = skyCol
@@ -514,6 +521,94 @@ export function createGame3d(host: HTMLElement, data: Game3DData): Game3D {
   }
   applySky()
   let skyAtClock = 0
+
+  // ---- festivals (by date): the street dresses itself up
+  let quality: 'light' | 'pretty' = data.quality === 'light' ? 'light' : 'pretty'
+  let festival: FestivalDecor | null = null
+  let festivalId: FestivalId | null = null
+  const setFestival = (id: FestivalId | null) => {
+    if (id === festivalId) return
+    festival?.dispose()
+    festival = null
+    festivalId = id
+    if (id) festival = addFestival(scene, id, quality === 'light')
+  }
+  setFestival(festivalAt(new Date())?.id ?? null)
+
+  // ---- 3D detail: "light" for phones that struggle; "auto" decides from the frame rate
+  const applyQuality = (q: 'light' | 'pretty') => {
+    quality = q
+    renderer.setPixelRatio(q === 'light' ? 1 : Math.min(window.devicePixelRatio || 1, 1.5))
+    renderer.setSize(host.clientWidth || 360, host.clientHeight || 640)
+    sun.castShadow = q === 'pretty'
+    rainGeo.setDrawRange(0, (q === 'light' ? 250 : DROPS) * 2)
+  }
+  applyQuality(quality)
+  let autoQuality = data.quality === 'auto'
+  let fpsFrames = 0
+  let fpsTime = 0
+
+  // ---- wishes drifting on the river (lantern postcards)
+  const lanternRoot = new THREE.Group()
+  scene.add(lanternRoot)
+  const lanternMat = track(new THREE.MeshBasicMaterial({ color: '#FFD27A' }))
+  const lanternBase = track(new THREE.MeshStandardMaterial({ color: '#DA887C', roughness: 0.8 }))
+  const lanternMeshes = new Map<string, { g: THREE.Group; speed: number; phase: number }>()
+  const setLanterns = (list: { id: string; text: string }[]) => {
+    const keep = new Set(list.map((l) => l.id))
+    for (const [id, l] of lanternMeshes)
+      if (!keep.has(id)) {
+        lanternRoot.remove(l.g)
+        lanternMeshes.delete(id)
+      }
+    list.forEach((l, i) => {
+      if (lanternMeshes.has(l.id)) return
+      const g = new THREE.Group()
+      const base = new THREE.Mesh(unit, lanternBase)
+      base.scale.set(0.46, 0.1, 0.46)
+      const body = new THREE.Mesh(unit, lanternMat)
+      body.scale.set(0.32, 0.36, 0.32)
+      body.position.y = 0.1
+      const halo = new THREE.Sprite(haloMat)
+      halo.position.y = 0.3
+      halo.scale.setScalar(1.3)
+      g.add(base, body, halo)
+      const fresh = lanternMeshes.size > 0 && i === 0 // a brand-new wish starts just past the bridge
+      g.position.set(fresh ? 26.5 : 6 + ((i * 7.3) % 34), -0.14, 33.2 + ((i * 1.7) % 2))
+      lanternRoot.add(g)
+      lanternMeshes.set(l.id, { g, speed: 0.18 + (i % 4) * 0.05, phase: i * 1.3 })
+    })
+  }
+
+  // ---- benches you can sit on (positions are shared through the normal presence x/y)
+  const isBench = (tx: number, ty: number) => map.tiles[ty]?.[tx] === T.BENCH
+  const placeSpotTiles = new Set(map.spots.filter((sp) => sp.kind === 'place').map((sp) => `${sp.tx},${sp.ty}`))
+  const benchSpots: { id: string; label: string; x: number; z: number; tx: number; ty: number }[] = []
+  for (let y = 0; y < H; y++)
+    for (let x = 0; x < W; x++)
+      if (isBench(x, y) && !placeSpotTiles.has(`${x},${y}`)) benchSpots.push({ id: `sit:${x},${y}`, label: 'Sit on the bench', x: x + 0.5, z: y + 0.75, tx: x, ty: y })
+  let seatedFrom: Pt | null = null
+  const sitOn = (tx: number, ty: number) => {
+    const below = map.walk[ty + 1]?.[tx] ? { x: tx, y: ty + 1 } : { x: Math.floor(player.x), y: Math.floor(player.z - 3 / 16) }
+    seatedFrom = below
+    path = []
+    player.place(tx + 0.5, ty + 0.55)
+    player.facing = 0
+    player.seated = true
+  }
+  const standUp = () => {
+    if (!seatedFrom) return
+    player.seated = false
+    player.place(seatedFrom.x + 0.5, seatedFrom.y + 0.75)
+    seatedFrom = null
+  }
+
+  // ---- Simba's tricks (fetch, treat, sit, spin, high five)
+  let simbaTask: { kind: string; stage: number; t: number } | null = null
+  const ball = new THREE.Mesh(track(new THREE.SphereGeometry(0.1, 10, 8)), track(new THREE.MeshStandardMaterial({ color: '#DA887C' })))
+  ball.visible = false
+  scene.add(ball)
+  let ballTarget: { x: number; z: number } | null = null
 
   // first-visit guide over the café door
   let guide: THREE.Mesh | null = null
@@ -565,6 +660,7 @@ export function createGame3d(host: HTMLElement, data: Game3DData): Game3D {
     return true
   }
   const walkTo = (goal: Pt, cb: (() => void) | null = null) => {
+    standUp()
     const p = findPath(map.walk, tileOf(player.x, player.z), goal)
     path = p ?? []
     onArrive = cb
@@ -587,6 +683,7 @@ export function createGame3d(host: HTMLElement, data: Game3DData): Game3D {
       .map((s) => ({ id: s.id, label: s.label, x: s.x, z: s.z }))
     list.push({ id: 'simba', label: 'Pet Simba', x: simba.x, z: simba.z })
     if (live && other) list.push({ id: 'other', label: 'Wave 👋', x: other.x, z: other.z })
+    if (!player.seated) list.push(...benchSpots)
     return list
   }
   const nearest = (x: number, z: number, reach: number) => {
@@ -607,6 +704,11 @@ export function createGame3d(host: HTMLElement, data: Game3DData): Game3D {
   let simbaSpin = 0
   const interact = (id: string) => {
     if (paused) return
+    if (id.startsWith('sit:')) {
+      const [tx, ty] = id.slice(4).split(',').map(Number)
+      sitOn(tx, ty)
+      return
+    }
     if (id === 'cat') catOpenUntil = clock + 1.3
     else if (id === 'simba') {
       simbaSpin = 0.9
@@ -715,10 +817,25 @@ export function createGame3d(host: HTMLElement, data: Game3DData): Game3D {
       other.facing = Math.max(0, Math.min(3, p.dir))
       if (p.emote && p.emoteAt !== lastEmoteAt) {
         lastEmoteAt = p.emoteAt
-        if (Date.now() - p.emoteAt < 20000) floatText(other.x, other.z, p.emote)
+        if (Date.now() - p.emoteAt < 20000) {
+          floatText(other.x, other.z, p.emote)
+          other.playEmote(p.emote)
+        }
       }
     }),
-    bus.on('emote', (e) => floatText(player.x, player.z, e)),
+    bus.on('emote', (e) => {
+      floatText(player.x, player.z, e)
+      player.playEmote(e)
+    }),
+    bus.on('lanterns', (list) => setLanterns(list)),
+    bus.on('quality', (q) => {
+      autoQuality = q === 'auto'
+      applyQuality(q === 'light' ? 'light' : 'pretty')
+    }),
+    bus.on('simbaAction', (kind) => {
+      simbaTask = { kind, stage: 0, t: 0 }
+      simbaGoal = null
+    }),
   ]
 
   // ---- ambient life
@@ -844,6 +961,7 @@ export function createGame3d(host: HTMLElement, data: Game3DData): Game3D {
         }
       }
     }
+    if ((dx || dz) && player.seated) standUp()
     if (dx || dz) {
       const len = Math.hypot(dx, dz)
       const step = (SPEED * dt) / len
@@ -887,6 +1005,9 @@ export function createGame3d(host: HTMLElement, data: Game3DData): Game3D {
           other.walking = true
         } else other.walking = false
       }
+      const ot = { x: Math.floor(other.x), y: Math.floor(other.z - 3 / 16) }
+      other.seated = live && !other.walking && isBench(ot.x, ot.y)
+      if (other.seated) other.facing = 0
       other.animate(dt, reduced)
     }
 
@@ -908,6 +1029,67 @@ export function createGame3d(host: HTMLElement, data: Game3DData): Game3D {
         simba.place(simba.x + vx * k, simba.z + vz * k, vx, vz)
         simba.moving = true
       }
+    } else if (simbaTask) {
+      // run over to you first, then do the trick
+      const task = simbaTask
+      task.t += dt
+      const near = { x: player.x + 0.8, z: player.z + 0.2 }
+      const runTo = (gx: number, gz: number, speed = 4.5) => {
+        const vx = gx - simba.x
+        const vz = gz - simba.z
+        const d = Math.hypot(vx, vz)
+        if (d < 0.08) return true
+        const k = Math.min(1, (speed * dt) / d)
+        simba.place(simba.x + vx * k, simba.z + vz * k, vx, vz)
+        simba.moving = true
+        return false
+      }
+      if (task.stage === 0) {
+        if (runTo(near.x, near.z)) {
+          simba.moving = false
+          task.stage = 1
+          task.t = 0
+          simba.place(simba.x, simba.z, player.x - simba.x, player.z - simba.z)
+          if (task.kind === 'spin') simba.doSpin()
+          if (task.kind === 'sit') simba.doTrick('sit')
+          if (task.kind === 'highfive') {
+            simba.doTrick('highfive')
+            floatText(simba.x, simba.z, '✋', 1.2)
+          }
+          if (task.kind === 'treat') {
+            simba.doTrick('hop')
+            floatText(simba.x, simba.z, '🦴', 1.2)
+          }
+          if (task.kind === 'fetch') {
+            const dir = [[0, 1], [0, -1], [1, 0], [-1, 0]][player.facing] ?? [0, 1]
+            ballTarget = { x: player.x + dir[0] * 4, z: player.z + dir[1] * 4 }
+            ball.position.set(player.x, 1, player.z)
+            ball.visible = true
+          }
+        }
+      } else if (task.kind === 'fetch') {
+        if (task.stage === 1 && ballTarget) {
+          // the ball flies, then Simba chases it
+          const k = Math.min(1, task.t / 0.7)
+          ball.position.set(player.x + (ballTarget.x - player.x) * k, 1 + Math.sin(k * Math.PI) * 1.6 - k * 0.9, player.z + (ballTarget.z - player.z) * k)
+          if (k >= 1) task.stage = 2
+        } else if (task.stage === 2 && ballTarget) {
+          if (runTo(ballTarget.x, ballTarget.z, 5)) task.stage = 3
+        } else if (task.stage === 3) {
+          ball.position.set(simba.x, 0.55, simba.z)
+          if (runTo(near.x, near.z, 4)) {
+            ball.visible = false
+            simba.moving = false
+            simba.doTrick('hop')
+            floatText(simba.x, simba.z, '🎾', 1.2)
+            simbaTask = null
+            simbaWait = 3
+          }
+        }
+      } else if (task.t > 2.4) {
+        simbaTask = null
+        simbaWait = 2
+      }
     } else if ((simbaWait -= dt) <= 0) simbaGoal = pickSimbaGoal()
     simba.animate(dt, reduced)
     cat.animate(dt, clock < catOpenUntil, reduced)
@@ -924,6 +1106,25 @@ export function createGame3d(host: HTMLElement, data: Game3DData): Game3D {
       if (Math.hypot(player.x - 7.5, player.z - 7.75) < 1.6) {
         scene.remove(guide)
         guide = null
+      }
+    }
+
+    // wishes drifting on the river
+    for (const l of lanternMeshes.values()) {
+      l.g.position.x += l.speed * dt
+      if (l.g.position.x > W - 1) l.g.position.x = 1
+      l.g.position.y = -0.14 + Math.sin(clock * 1.4 + l.phase) * 0.03
+      l.g.rotation.y = Math.sin(clock * 0.5 + l.phase) * 0.3
+    }
+    festival?.update(dt, { x: player.x, z: player.z }, nightNow)
+
+    // "auto" 3D detail: if the first seconds are slow, switch to light
+    if (autoQuality && quality === 'pretty') {
+      fpsFrames++
+      fpsTime += dt
+      if (fpsTime > 4) {
+        if (fpsFrames / fpsTime < 38) applyQuality('light')
+        autoQuality = false
       }
     }
 
@@ -1007,6 +1208,11 @@ export function createGame3d(host: HTMLElement, data: Game3DData): Game3D {
       keys.clear()
       paw = createPaw3d({ avatar: currentAvatar.cfg, role: d.role, reduced: d.reduced, aspect: camera.aspect })
     },
+    snapshot() {
+      fitCamera(true)
+      renderer.render(scene, camera)
+      return renderer.domElement.toDataURL('image/png')
+    },
     endPawprints() {
       paw?.dispose()
       paw = null
@@ -1031,6 +1237,7 @@ export function createGame3d(host: HTMLElement, data: Game3DData): Game3D {
       })
       disposables.forEach((d) => d.dispose())
       disposeFigureMaterials()
+      festival?.dispose()
       renderer.dispose()
       renderer.domElement.remove()
     },
@@ -1042,6 +1249,9 @@ export function createGame3d(host: HTMLElement, data: Game3DData): Game3D {
       openGates: (n: number) => openGates(n, true),
       interact,
       setHour: (h: number | null) => ((hourOverride = h), applySky()),
+      setFestival: (id: FestivalId | null) => setFestival(id),
+      sit: (tx: number, ty: number) => sitOn(tx, ty),
+      emote: (e: string) => player.playEmote(e),
       setRain: (r: boolean) => ((raining = r), applySky()),
       face: (f: number) => (player.facing = f),
     }

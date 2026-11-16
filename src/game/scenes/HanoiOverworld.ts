@@ -208,6 +208,10 @@ export class HanoiOverworld extends Phaser.Scene {
         if (o) this.placeOther(o.cfg, o.role)
       }),
       bus.on('pieces', (p) => this.hideFoundPieces(p)),
+      bus.on('simbaAction', (a) => {
+        this.spinSimba()
+        this.floatText(this.simba.x, this.simba.y - 18, a === 'treat' ? '🦴' : a === 'fetch' ? '🎾' : a === 'highfive' ? '✋' : '🐾')
+      }),
       bus.on('chapter', (n) => this.openGates(n, true)),
       bus.on('presence', (p) => this.showPresence(p)),
       bus.on('emote', (e) => this.floatText(this.walker.sprite.x, this.walker.sprite.y - 30, e)),

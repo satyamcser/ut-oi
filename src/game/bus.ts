@@ -24,6 +24,9 @@ export interface BusEvents {
   presence: { x: number; y: number; dir: number; emote: string; emoteAt: number } | null
   myPos: { x: number; y: number; dir: number }
   emote: string
+  lanterns: { id: string; text: string }[]
+  quality: 'auto' | 'light' | 'pretty'
+  simbaAction: 'treat' | 'fetch' | 'sit' | 'spin' | 'highfive'
 }
 
 type Handler<K extends keyof BusEvents> = (payload: BusEvents[K]) => void

@@ -6,15 +6,25 @@ export interface Settings {
   motion: 'system' | 'reduce' | 'full'
   /** How the street is drawn on this device. Same world and data either way. */
   view: '2d' | '3d'
+  /** 3D detail: auto picks "light" if the device struggles. */
+  quality: 'auto' | 'light' | 'pretty'
+  /** Gentle background sound, off by default. */
+  ambient: 'off' | 'music' | 'rain'
 }
 
 const KEY = 'ut-oi.settings.v1'
-const DEFAULTS: Settings = { sound: false, motion: 'system', view: '2d' }
+const DEFAULTS: Settings = { sound: false, motion: 'system', view: '2d', quality: 'auto', ambient: 'off' }
 
 function load(): Settings {
   try {
     const s = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<Settings>
-    return { sound: s.sound === true, motion: s.motion === 'reduce' || s.motion === 'full' ? s.motion : 'system', view: s.view === '3d' ? '3d' : '2d' }
+    return {
+      sound: s.sound === true,
+      motion: s.motion === 'reduce' || s.motion === 'full' ? s.motion : 'system',
+      view: s.view === '3d' ? '3d' : '2d',
+      quality: s.quality === 'light' || s.quality === 'pretty' ? s.quality : 'auto',
+      ambient: s.ambient === 'music' || s.ambient === 'rain' ? s.ambient : 'off',
+    }
   } catch {
     return { ...DEFAULTS }
   }
@@ -99,6 +109,21 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const reduced = settings.motion === 'reduce' || (settings.motion === 'system' && sysReduced)
+
+  // ambient sound follows the setting; browsers need a tap before audio can start
+  useEffect(() => {
+    void import('../audio/ambient').then((m) => m.setAmbient(settings.ambient))
+  }, [settings.ambient])
+  useEffect(() => {
+    if (settings.ambient === 'off') return
+    const kick = () => void import('../audio/ambient').then((m) => m.resumeAmbient())
+    window.addEventListener('pointerdown', kick)
+    window.addEventListener('keydown', kick)
+    return () => {
+      window.removeEventListener('pointerdown', kick)
+      window.removeEventListener('keydown', kick)
+    }
+  }, [settings.ambient])
   useEffect(() => {
     document.documentElement.dataset.motion = reduced ? 'reduce' : 'full'
   }, [reduced])

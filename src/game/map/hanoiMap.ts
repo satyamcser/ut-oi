@@ -8,7 +8,7 @@ import type { Grid, Pt } from '../systems/movement'
 export const MAP_W = 46
 export const MAP_H = 56
 
-export type SpotKind = 'zone' | 'bell' | 'chalkboard' | 'cat' | 'koi' | 'notice' | 'piece' | 'simba' | 'questmap' | 'gate' | 'place' | 'postbox'
+export type SpotKind = 'zone' | 'bell' | 'chalkboard' | 'cat' | 'koi' | 'notice' | 'piece' | 'simba' | 'questmap' | 'gate' | 'place' | 'postbox' | 'lantern'
 
 export interface SpotDef {
   id: string
@@ -229,6 +229,7 @@ export function buildHanoiMap(): HanoiMap {
     { id: 'place:lanterns', kind: 'place', scene: 'lanterns', tx: 25, ty: 47, label: 'Sit under the lanterns' },
     { id: 'place:airport', kind: 'place', scene: 'airport', tx: 38, ty: 47, label: 'Visit the Sky Gate' },
     { id: 'postbox', kind: 'postbox', tx: 35, ty: 48, label: 'Post a postcard' },
+    { id: 'lantern', kind: 'lantern', tx: 12, ty: 31, label: 'Release a lantern on the river' },
   ]
 
   return {
@@ -271,4 +272,14 @@ export function buildHanoiMap(): HanoiMap {
     simbaArea: { x0: 21, y0: 17, x1: 26, y1: 27 },
     koiPond: { x0: 12, y0: 23, x1: 14, y1: 24 },
   }
+}
+
+/** A friendly name for where you're standing (used for photo captions). */
+export function districtAt(tx: number, ty: number): string {
+  if (ty < 16) return 'the little street'
+  if (ty < 29) return tx < 21 ? 'the pet courtyard' : tx < 28 ? 'the little park' : 'the rooftop building'
+  if (ty < 38) return 'the riverside'
+  if (tx < 15) return 'the rainy bookshop'
+  if (tx < 31) return 'the lantern garden'
+  return 'the Sky Gate'
 }

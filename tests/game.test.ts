@@ -4,12 +4,12 @@ import { describe, expect, it } from 'vitest'
 import { BACKGROUND_IDS_FOR_TEST, BADGE_IDS_FOR_TEST } from './helpers'
 import { EGG_IDS, GAME_IDS, MAX_SCORE, PIECE_IDS, REACTIONS, STICKERS, ZONES } from '../src/content/ids'
 import { buildQuiz, ENGLISH_ITEMS, GLOSSARY, QUIZ_LENGTH } from '../src/content/phrases'
-import { talkStatus } from '../src/content/dialogue'
+import { festivalAt, upcomingFestivals } from '../src/content/festivals'
 import { CHAPTERS, chapterFor, QUESTS, sharedMemories } from '../src/content/chapters'
 import { isExpired, MOMENT_TTL_MS, MOMENT_TYPES, MOMENTS, SCENE_IDS } from '../src/content/moments'
 import { BLOCKING, T } from '../src/game/art/pixels'
 import { buildMaze, hideClues, MAZE, MAZE_START, pawprintScore } from '../src/game/map/courtyardMaze'
-import { buildHanoiMap, MAP_H, MAP_W } from '../src/game/map/hanoiMap'
+import { buildHanoiMap, districtAt, MAP_H, MAP_W } from '../src/game/map/hanoiMap'
 import { findPath, nearestSpot, nearestWalkable, type Grid } from '../src/game/systems/movement'
 import {
   addIngredient,
@@ -89,6 +89,16 @@ describe('Hanoi street map', () => {
     expect(m.walk[m.catSpot.y][m.catSpot.x]).toBe(true)
     expect(m.walk[m.npcSpot.ut.y][m.npcSpot.ut.x]).toBe(true)
     expect(m.walk[m.npcSpot.satyam.y][m.npcSpot.satyam.x]).toBe(true)
+  })
+  it('names every district for photo captions', () => {
+    expect(districtAt(7, 8)).toBe('the little street')
+    expect(districtAt(23, 22)).toBe('the little park')
+    expect(districtAt(30, 31)).toBe('the riverside')
+    expect(districtAt(7, 47)).toBe('the rainy bookshop')
+    expect(districtAt(23, 47)).toBe('the lantern garden')
+    expect(districtAt(38, 49)).toBe('the Sky Gate')
+    const lantern = m.spots.find((s) => s.id === 'lantern')!
+    expect(districtAt(lantern.tx, lantern.ty)).toBe('the riverside')
   })
   it('the border is solid', () => {
     expect(m.tiles[0].every((t) => BLOCKING.includes(t))).toBe(true)
@@ -214,9 +224,19 @@ describe('coffee points & talk noticeboard', () => {
     expect(coffeePoints(scores, 'a', 2)).toBe(13)
     expect(coffeePoints(scores, 'a', 5)).toBe(38)
   })
-  it('stops being “upcoming” after 14 Nov 2026 (no broken countdown)', () => {
-    expect(talkStatus(new Date('2026-11-10T10:00:00+07:00'))).toMatch(/noticeboard/)
-    expect(talkStatus(new Date('2026-11-20T10:00:00+07:00'))).toMatch(/memory/)
+  it('festivals appear around their dates and nowhere else', () => {
+    expect(festivalAt(new Date(2026, 10, 20))?.id).toBe('teachers')
+    expect(festivalAt(new Date(2026, 10, 16))).toBeNull()
+    expect(festivalAt(new Date(2027, 1, 6))?.id).toBe('tet')
+    expect(festivalAt(new Date(2027, 0, 31))?.id).toBe('tet') // a week before
+    expect(festivalAt(new Date(2026, 8, 25))?.id).toBe('midautumn')
+    expect(festivalAt(new Date(2026, 11, 24))?.id).toBe('christmas')
+    expect(festivalAt(new Date(2026, 11, 31))?.id).toBe('newyear')
+    expect(festivalAt(new Date(2027, 0, 1))?.id).toBe('newyear')
+    expect(festivalAt(new Date(2027, 2, 8))?.id).toBe('womens')
+    expect(festivalAt(new Date(2026, 9, 20))?.id).toBe('womens')
+    const next = upcomingFestivals(new Date(2026, 10, 16), 3)
+    expect(next.map((n) => n.festival.id)).toEqual(['teachers', 'christmas', 'newyear'])
   })
 })
 

@@ -1,7 +1,8 @@
 import { useState } from 'react'
-import { DISCLAIMER, ECHO_LINES, FOOTER, MISC, POEM, TALK, talkStatus, ZONE_BLURB } from '../content/dialogue'
+import { DISCLAIMER, ECHO_LINES, FOOTER, MISC, POEM, ZONE_BLURB } from '../content/dialogue'
 import { ZONES, type GameId, type ZoneId } from '../content/ids'
 import { CHAPTERS, QUESTS, type Chapter } from '../content/chapters'
+import { festivalAt, upcomingFestivals } from '../content/festivals'
 import { LETTER } from '../content/letter'
 import { SCORECARD } from '../content/moments'
 import { GLOSSARY } from '../content/phrases'
@@ -194,13 +195,6 @@ export function ZonePanel({
             <button className="btn btn-primary btn-big" onClick={() => onPlay('presentation')} data-autofocus>
               Rescue the presentation
             </button>
-            <div className="pinned">
-              <strong>📌 {TALK.label}</strong>
-              <span>{talkStatus()}</span>
-              <a href={TALK.url} target="_blank" rel="noopener noreferrer">
-                Visit event page
-              </a>
-            </div>
             <Scorecard />
           </>
         )}
@@ -382,6 +376,38 @@ function Scorecard() {
   )
 }
 
+/** The street noticeboard: what's on in the little world (festivals). */
+export function NoticeBoard({ onClose }: { onClose: () => void }) {
+  const now = new Date()
+  const today = festivalAt(now)
+  const next = upcomingFestivals(now, 4)
+  const fmt = (d: Date) => d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
+  return (
+    <Sheet title="Noticeboard · What’s on" onClose={onClose}>
+      {today ? (
+        <div className="pinned big">
+          <strong>
+            🎉 Today: {today.name} <span lang="vi">· {today.vi}</span>
+          </strong>
+          <span>{today.greeting}</span>
+          <span className="fine">In the 3D view: {today.decor.toLowerCase()}.</span>
+        </div>
+      ) : (
+        <p className="fine">No festival today — just an ordinary, lovely day on the little street.</p>
+      )}
+      <h3>Coming up</h3>
+      <ul className="controls">
+        {next.map(({ festival, date }) => (
+          <li key={festival.id + date.toISOString()}>
+            <strong>{fmt(date)}</strong> · {festival.name} <span lang="vi">({festival.vi})</span>
+          </li>
+        ))}
+      </ul>
+      <p className="fine">The street decorates itself around these days. Nothing to do — just come and look.</p>
+    </Sheet>
+  )
+}
+
 export function LetterView({ onClose }: { onClose: () => void }) {
   const { role } = useWorld()
   return (
@@ -457,6 +483,38 @@ export function SettingsPanel({
             ] as const
           ).map(([v, l]) => (
             <button key={v} className={`choice-btn ${settings.motion === v ? 'on' : ''}`} aria-pressed={settings.motion === v} onClick={() => setSettings({ motion: v })}>
+              {l}
+            </button>
+          ))}
+        </div>
+      </fieldset>
+      <fieldset className="choice">
+        <legend>Background sound</legend>
+        <div className="choice-row">
+          {(
+            [
+              ['off', 'Off'],
+              ['music', 'Gentle music'],
+              ['rain', 'Rain sounds'],
+            ] as const
+          ).map(([v, l]) => (
+            <button key={v} className={`choice-btn ${settings.ambient === v ? 'on' : ''}`} aria-pressed={settings.ambient === v} onClick={() => setSettings({ ambient: v })}>
+              {l}
+            </button>
+          ))}
+        </div>
+      </fieldset>
+      <fieldset className="choice">
+        <legend>3D detail</legend>
+        <div className="choice-row">
+          {(
+            [
+              ['auto', 'Auto'],
+              ['light', 'Light (smoother on phones)'],
+              ['pretty', 'Pretty'],
+            ] as const
+          ).map(([v, l]) => (
+            <button key={v} className={`choice-btn ${settings.quality === v ? 'on' : ''}`} aria-pressed={settings.quality === v} onClick={() => setSettings({ quality: v })}>
               {l}
             </button>
           ))}

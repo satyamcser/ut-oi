@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { MISC, PLAYER_TITLE, TALK, talkStatus } from '../content/dialogue'
+import { MISC, PLAYER_TITLE } from '../content/dialogue'
 import { BADGES, EGGS, GAME_IDS, GAME_TITLE, MAX_SCORE, PIECE_IDS, ZONES, type GameId } from '../content/ids'
 import { friendlyError } from '../data/backend'
 import { useSettings } from '../hooks/useSettings'
@@ -221,13 +221,6 @@ export function Passport({ onClose, onOpenEnding, onPlay }: { onClose: () => voi
         </div>
       )}
 
-      <div className="pinned">
-        <strong>📌 {TALK.label}</strong>
-        <span>{talkStatus()}</span>
-        <a href={TALK.url} target="_blank" rel="noopener noreferrer">
-          Visit event page
-        </a>
-      </div>
       <Stamp text="Út ơi!" tone="coral" />
     </Sheet>
   )

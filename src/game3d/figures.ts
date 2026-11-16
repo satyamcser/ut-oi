@@ -52,6 +52,9 @@ export class Person {
   lean = 0 // lean forward (kiss)
   sway = 0 // tilt side to side (slow dance)
   lift = 0 // hop off the ground
+  seated = false // sitting on a bench
+  private emote = ''
+  private emoteT = 0
   private body = new THREE.Group()
   private legL = new THREE.Group()
   private legR = new THREE.Group()
@@ -143,6 +146,12 @@ export class Person {
     this.group.position.set(x, this.group.position.y, z)
   }
 
+  /** A short body-language animation for an emote (👋 😂 ☕ 🌸 💛 🐾). */
+  playEmote(e: string) {
+    this.emote = e
+    this.emoteT = 1.6
+  }
+
   animate(dt: number, reduced: boolean) {
     // turn smoothly toward the facing direction
     const target = this.faceAngle ?? FACING_ANGLE[this.facing] ?? 0
@@ -160,17 +169,50 @@ export class Person {
       this.body.position.y = Math.abs(Math.cos(this.phase)) * 0.04
     } else {
       this.phase += dt * 2
-      this.legL.rotation.x = towards(this.legL.rotation.x, 0)
-      this.legR.rotation.x = towards(this.legR.rotation.x, 0)
+      const legTo = this.seated ? -1.45 : 0
+      this.legL.rotation.x = towards(this.legL.rotation.x, legTo)
+      this.legR.rotation.x = towards(this.legR.rotation.x, legTo)
       this.armL.rotation.x = towards(this.armL.rotation.x, armX)
       this.armR.rotation.x = towards(this.armR.rotation.x, armX)
       this.body.position.y = reduced ? 0 : Math.sin(this.phase) * 0.012
     }
-    this.armL.rotation.z = towards(this.armL.rotation.z, -this.armsUp)
-    this.armR.rotation.z = towards(this.armR.rotation.z, this.armsUp)
-    this.body.rotation.x = towards(this.body.rotation.x, this.lean)
-    this.body.rotation.z = towards(this.body.rotation.z, this.sway)
-    this.group.position.y = this.lift
+    let armLz = -this.armsUp
+    let armRz = this.armsUp
+    let lean = this.lean
+    let sway = this.sway
+    let lift = this.lift
+    if (this.seated) this.body.position.y = -0.04
+    if (this.emoteT > 0 && !reduced) {
+      this.emoteT -= dt
+      const k = Math.sin((1.6 - this.emoteT) * 14)
+      switch (this.emote) {
+        case '👋':
+          armRz = 2.4 + k * 0.35 // wave
+          break
+        case '😂':
+          lift += Math.abs(k) * 0.08
+          lean = -0.15
+          break
+        case '☕':
+          this.armR.rotation.x = towards(this.armR.rotation.x, -1.9)
+          break
+        case '🌸':
+          this.group.rotation.y += dt * 9
+          break
+        case '💛':
+          armLz = -2.2
+          armRz = 2.2
+          break
+        case '🐾':
+          lean = 0.35
+          break
+      }
+    }
+    this.armL.rotation.z = towards(this.armL.rotation.z, armLz)
+    this.armR.rotation.z = towards(this.armR.rotation.z, armRz)
+    this.body.rotation.x = towards(this.body.rotation.x, lean)
+    this.body.rotation.z = towards(this.body.rotation.z, sway)
+    this.group.position.y = lift
   }
 
   dispose(scene: THREE.Scene) {
@@ -229,6 +271,14 @@ export class Husky {
   doSpin() {
     this.spin = 0.9
   }
+
+  /** Little tricks: sit, high five (rears up), happy hop. */
+  trick: '' | 'sit' | 'highfive' | 'hop' = ''
+  trickT = 0
+  doTrick(t: 'sit' | 'highfive' | 'hop') {
+    this.trick = t
+    this.trickT = t === 'sit' ? 2.2 : 1.4
+  }
   get spinning() {
     return this.spin > 0
   }
@@ -240,6 +290,14 @@ export class Husky {
       this.group.rotation.y += dt * 14
       this.group.position.y = Math.abs(Math.sin(this.spin * 10)) * 0.12
     } else this.group.position.y = 0
+    this.group.rotation.x = 0
+    this.group.scale.y = 1
+    if (this.trickT > 0) {
+      this.trickT -= dt
+      if (this.trick === 'sit') this.group.scale.y = 0.82
+      if (this.trick === 'highfive') this.group.rotation.x = -0.65
+      if (this.trick === 'hop') this.group.position.y = Math.abs(Math.sin(this.trickT * 9)) * 0.25
+    }
     const s = reduced ? 0 : Math.sin(this.phase)
     this.legs.forEach((l, i) => (l.rotation.x = this.moving ? (i === 0 || i === 3 ? s : -s) * 0.6 : 0))
     this.tail.rotation.z = reduced ? 0 : Math.sin(this.phase * 1.5) * 0.4
