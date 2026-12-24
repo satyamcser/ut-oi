@@ -1,11 +1,14 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 
 // Local-only preferences. Game data never goes in localStorage.
+export type CameraView = 'top' | 'behind' | 'eyes'
 export interface Settings {
   sound: boolean
   motion: 'system' | 'reduce' | 'full'
   /** How the street is drawn on this device. Same world and data either way. */
   view: '2d' | '3d'
+  /** 3D camera: from above, behind you, or through your eyes. */
+  camera: CameraView
   /** 3D detail: auto picks "light" if the device struggles. */
   quality: 'auto' | 'light' | 'pretty'
   /** Gentle background sound, off by default. */
@@ -13,7 +16,7 @@ export interface Settings {
 }
 
 const KEY = 'ut-oi.settings.v1'
-const DEFAULTS: Settings = { sound: false, motion: 'system', view: '2d', quality: 'auto', ambient: 'off' }
+const DEFAULTS: Settings = { sound: false, motion: 'system', view: '2d', camera: 'behind', quality: 'auto', ambient: 'off' }
 
 function load(): Settings {
   try {
@@ -22,6 +25,7 @@ function load(): Settings {
       sound: s.sound === true,
       motion: s.motion === 'reduce' || s.motion === 'full' ? s.motion : 'system',
       view: s.view === '3d' ? '3d' : '2d',
+      camera: s.camera === 'top' || s.camera === 'eyes' ? s.camera : 'behind',
       quality: s.quality === 'light' || s.quality === 'pretty' ? s.quality : 'auto',
       ambient: s.ambient === 'music' || s.ambient === 'rain' ? s.ambient : 'off',
     }

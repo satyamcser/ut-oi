@@ -8,7 +8,7 @@ import type { Grid, Pt } from '../systems/movement'
 export const MAP_W = 46
 export const MAP_H = 56
 
-export type SpotKind = 'zone' | 'bell' | 'chalkboard' | 'cat' | 'koi' | 'notice' | 'piece' | 'simba' | 'questmap' | 'gate' | 'place' | 'postbox' | 'lantern'
+export type SpotKind = 'zone' | 'bell' | 'chalkboard' | 'cat' | 'koi' | 'notice' | 'piece' | 'simba' | 'questmap' | 'gate' | 'place' | 'postbox' | 'lantern' | 'stall'
 
 export interface SpotDef {
   id: string
@@ -47,6 +47,7 @@ export interface HanoiMap {
   start: Pt
   npcSpot: Record<Role, Pt>
   catSpot: Pt
+  stall: Pt // the fruit and flower seller: three tiles wide, this is the middle one
   simbaArea: { x0: number; y0: number; x1: number; y1: number }
   koiPond: { x0: number; y0: number; x1: number; y1: number }
 }
@@ -205,6 +206,8 @@ export function buildHanoiMap(): HanoiMap {
   for (const [x, y] of [[37, 51], [40, 52], [33, 54], [44, 51]]) set(x, y, T.GRASS_FLOWER)
 
   const walk: Grid = tiles.map((row) => row.map((id) => !BLOCKING.includes(id)))
+  const stall = { x: 26, y: 14 }
+  for (const dx of [-1, 0, 1]) walk[stall.y][stall.x + dx] = false
 
   const spots: SpotDef[] = [
     { id: 'zone:cafe', kind: 'zone', zone: 'cafe', tx: 7, ty: 7, label: 'Enter the café' },
@@ -218,6 +221,7 @@ export function buildHanoiMap(): HanoiMap {
     { id: 'koi', kind: 'koi', tx: 13, ty: 23, label: 'Look at the koi' },
     { id: 'notice', kind: 'notice', tx: 40, ty: 7, label: 'Read the noticeboard' },
     { id: 'questmap', kind: 'questmap', tx: 24, ty: 14, label: 'Open the side quest map' },
+    { id: 'stall', kind: 'stall', tx: stall.x, ty: stall.y, label: 'Fruit and flowers' },
     { id: 'piece:cafe', kind: 'piece', piece: 'piece_cafe', tx: 5, ty: 8, label: 'Look under the stool' },
     { id: 'piece:academy', kind: 'piece', piece: 'piece_academy', tx: 25, ty: 7, label: 'Check the sticky notes' },
     { id: 'piece:courtyard', kind: 'piece', piece: 'piece_courtyard', tx: 7, ty: 24, label: 'Peek behind the treat box' },
@@ -243,6 +247,7 @@ export function buildHanoiMap(): HanoiMap {
       { text: 'PET BUREAU', tx: 10.5, ty: 16.4 },
       { text: 'ROOFTOP ↑', tx: 34.5, ty: 19.5 },
       { text: 'MAP', tx: 24.5, ty: 13.6 },
+      { text: 'HOA & QUẢ', tx: 26.8, ty: 11.9 },
       { text: 'RIVERSIDE', tx: 31.5, ty: 29.4 },
       { text: 'RAINY BOOKSHOP', tx: 7.5, ty: 43.5 },
       { text: 'LANTERN GARDEN', tx: 23.5, ty: 39.5 },
@@ -269,6 +274,7 @@ export function buildHanoiMap(): HanoiMap {
     start: { x: 22, y: 15 },
     npcSpot: { ut: { x: 22, y: 8 }, satyam: { x: 37, y: 8 } },
     catSpot: { x: 6, y: 7 },
+    stall,
     simbaArea: { x0: 21, y0: 17, x1: 26, y1: 27 },
     koiPond: { x0: 12, y0: 23, x1: 14, y1: 24 },
   }

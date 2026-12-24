@@ -463,8 +463,8 @@ export function drawAvatar(ctx: Ctx, ox: number, oy: number, dir: 0 | 1 | 2, fra
   const slick = role === 'satyam' && cfg.hair === 0 // short hair combed straight back
 
   // long hair behind the body
-  if (cfg.hair === 1 && !side) r(3, 5, 10, 11, hair)
-  if (cfg.hair === 1 && side) r(4, 5, 4, 11, hair)
+  if (cfg.hair === 1 && !side) r(3, 5, 10, 14, hair)
+  if (cfg.hair === 1 && side) r(4, 5, 4, 14, hair)
 
   // legs & shoes (walk cycle)
   const lift = (leg: 0 | 1) => (frame === 1 && leg === 0) || (frame === 2 && leg === 1)
@@ -558,13 +558,20 @@ export function drawAvatar(ctx: Ctx, ox: number, oy: number, dir: 0 | 1 | 2, fra
   if (dir === 1) {
     // back of the head
     r(hx, 2, hw, 8, hair)
-    if (cfg.hair === 1) r(hx - 1, 5, hw + 2, 11, hair)
+    if (cfg.hair === 1) {
+      // down to the hips, a little narrower at the ends
+      r(3, 5, 10, 12, hair)
+      r(4, 17, 8, 2, hair)
+    }
     if (cfg.hair === 2) r(hx - 1, 5, hw + 2, 5, hair)
     if (cfg.hair === 3) r(6, 0, 4, 2, hair)
   } else if (side) {
     top()
     r(5, 4, 3, 5, hair) // back of head
-    if (cfg.hair === 1) r(4, 5, 3, 11, hair)
+    if (cfg.hair === 1) {
+      r(4, 5, 3, 12, hair)
+      r(4, 17, 2, 2, hair)
+    }
     if (cfg.hair === 2) r(4, 5, 4, 5, hair)
     if (cfg.hair === 3) r(4, 1, 3, 3, hair)
     if (!slick) r(9, 5, 2, 1, hair) // fringe
@@ -575,8 +582,10 @@ export function drawAvatar(ctx: Ctx, ox: number, oy: number, dir: 0 | 1 | 2, fra
       r(11, 4, 1, slick ? 4 : 3, hair)
       if (!slick) r(5, 5, 3, 1, hair)
     } else if (cfg.hair === 1) {
-      r(3, 4, 2, 11, hair)
-      r(11, 4, 2, 11, hair)
+      r(3, 4, 2, 12, hair)
+      r(11, 4, 2, 12, hair)
+      r(4, 16, 1, 2, hair) // ends resting on the dress
+      r(11, 16, 1, 2, hair)
       r(5, 5, 4, 1, hair) // a soft fringe with a little gap
       r(10, 5, 1, 1, hair)
     } else if (cfg.hair === 2) {
@@ -816,6 +825,63 @@ export function makeXmasTree(): HTMLCanvasElement {
     rect(ctx, o + 20, 32, 8, 5, PAL.lavender)
     rect(ctx, o + 23, 32, 1, 5, PAL.white)
   }
+  return c
+}
+
+/** The corner seller: baskets of fruit, and a bicycle loaded with flowers. */
+export function makeStall(): HTMLCanvasElement {
+  const c = makeCanvas(48, 34)
+  const ctx = c.getContext('2d')!
+  // seller, behind the baskets
+  rect(ctx, 7, 14, 10, 12, '#8B79B5')
+  rect(ctx, 5, 16, 2, 6, '#8B79B5')
+  rect(ctx, 17, 16, 2, 6, '#8B79B5')
+  rect(ctx, 8, 6, 8, 8, SKINS[1])
+  rect(ctx, 7, 6, 1, 6, PAL.ink)
+  rect(ctx, 16, 6, 1, 6, PAL.ink)
+  rect(ctx, 9, 9, 2, 1, PAL.ink)
+  rect(ctx, 13, 9, 2, 1, PAL.ink)
+  rect(ctx, 11, 11, 2, 1, PAL.coralDark)
+  for (let y = 0; y < 6; y++) rect(ctx, 11 - y * 2, y, 2 + y * 4, 1, y % 2 ? PAL.strawDark : PAL.straw)
+  // two steps of baskets
+  rect(ctx, 1, 23, 23, 2, PAL.coffeeLight)
+  rect(ctx, 0, 29, 25, 2, PAL.coffeeLight)
+  for (const x of [1, 22]) rect(ctx, x, 25, 2, 9, PAL.coffee)
+  const basket = (x: number, y: number, w: number, fruit: string, shine: string) => {
+    rect(ctx, x, y, w, 3, '#B98A55')
+    rect(ctx, x + 1, y - 2, w - 2, 2, fruit)
+    rect(ctx, x + 2, y - 3, w - 4, 1, fruit)
+    for (let i = 1; i < w - 1; i += 2) rect(ctx, x + i, y - 2, 1, 1, shine)
+  }
+  basket(2, 20, 9, '#FFD23F', PAL.white)
+  basket(14, 20, 9, '#D5394A', '#F2B8C6')
+  basket(0, 27, 8, '#F7B733', '#FFE08A')
+  basket(9, 27, 7, '#E0457B', PAL.leaf)
+  basket(17, 27, 8, '#F0843C', PAL.leaf)
+  // the bicycle
+  const wheel = (x: number) => {
+    rect(ctx, x + 2, 24, 5, 1, PAL.ink)
+    rect(ctx, x + 2, 32, 5, 1, PAL.ink)
+    rect(ctx, x, 26, 1, 5, PAL.ink)
+    rect(ctx, x + 8, 26, 1, 5, PAL.ink)
+    for (const [dx, dy] of [[1, 25], [7, 25], [1, 31], [7, 31]]) rect(ctx, x + dx, dy, 1, 1, PAL.ink)
+    rect(ctx, x + 4, 28, 1, 1, PAL.ink)
+  }
+  wheel(26)
+  wheel(39)
+  rect(ctx, 31, 28, 7, 1, '#7FA3DB')
+  rect(ctx, 36, 21, 1, 7, '#7FA3DB')
+  rect(ctx, 36, 22, 6, 1, '#7FA3DB')
+  rect(ctx, 42, 18, 1, 10, '#7FA3DB')
+  rect(ctx, 40, 17, 5, 1, PAL.ink)
+  rect(ctx, 26, 20, 11, 4, '#B98A55')
+  // flowers piled high
+  const petals = ['#D5394A', '#FFD23F', '#F2B8C6', PAL.white, PAL.lavender, PAL.coral]
+  rect(ctx, 25, 15, 13, 5, PAL.leaf)
+  rect(ctx, 27, 11, 9, 4, PAL.leaf)
+  ;[[24, 17], [27, 18], [30, 17], [33, 18], [36, 17], [25, 14], [28, 15], [31, 14], [34, 15], [36, 13], [27, 11], [30, 11], [33, 11], [29, 9], [32, 9]].forEach(([x, y], i) => {
+    rect(ctx, x, y, 2, 2, petals[(i * 5) % 6])
+  })
   return c
 }
 

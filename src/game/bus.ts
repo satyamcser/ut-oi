@@ -1,5 +1,6 @@
 // Tiny typed event bus between the Phaser canvas and the React overlays.
 import type { PieceId, Role, ZoneId } from '../content/ids'
+import type { CameraView } from '../hooks/useSettings'
 import type { AvatarConfig } from '../models/types'
 
 export interface BusEvents {
@@ -26,6 +27,7 @@ export interface BusEvents {
   emote: string
   lanterns: { id: string; text: string }[]
   quality: 'auto' | 'light' | 'pretty'
+  camera: CameraView
   simbaAction: 'treat' | 'fetch' | 'sit' | 'spin' | 'highfive'
 }
 

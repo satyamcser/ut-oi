@@ -8,12 +8,13 @@
 import * as THREE from 'three'
 import type { PieceId, Role, ZoneId } from '../content/ids'
 import type { AvatarConfig } from '../models/types'
-import { T } from '../game/art/pixels'
+import { SKINS, T } from '../game/art/pixels'
 import { bus, typingInForm } from '../game/bus'
 import { buildHanoiMap, type HanoiMap, type SpotDef } from '../game/map/hanoiMap'
 import { facingOf, findPath, type Pt } from '../game/systems/movement'
 import { Cat, Husky, Person } from './figures'
-import { disposeTints } from './models'
+import type { CameraView } from '../hooks/useSettings'
+import { addPart, disposeTints } from './models'
 import { rainyDay, skyAt } from './sky'
 import { createPaw3d, type Paw3D } from './pawprints3d'
 import { textSprite } from './util'
@@ -29,6 +30,7 @@ export interface Game3DData {
   firstVisit: boolean
   chapter: number
   quality: 'auto' | 'light' | 'pretty'
+  camera: CameraView
 }
 
 export interface Game3D {
@@ -152,6 +154,10 @@ export function createGame3d(host: HTMLElement, data: Game3DData): Game3D {
     }
   floor.count = fi
   scene.add(floor)
+  // the land beyond the map, for the street-level cameras
+  const beyond = new THREE.Mesh(track(new THREE.PlaneGeometry(240, 240).rotateX(-Math.PI / 2)), track(new THREE.MeshStandardMaterial({ color: xmas ? '#EAF1F8' : C.grass, roughness: 1 })))
+  beyond.position.set(W / 2, -0.5, H / 2)
+  scene.add(beyond)
 
   // water: a little lower, glossy, gently shimmering
   const waterMat = track(new THREE.MeshStandardMaterial({ color: C.water, roughness: 0.25, metalness: 0.1, transparent: true, opacity: 0.9, emissive: '#3B5A8C', emissiveIntensity: 0.25 }))
@@ -169,20 +175,29 @@ export function createGame3d(host: HTMLElement, data: Game3DData): Game3D {
     if (xmas && (c === C.roof || c === C.roofBack)) boxes.push({ x, y: y + h, z, w: w + 0.02, h: 0.09, d: d + 0.02, c: '#F2F6FA' })
   }
   const glows: { x: number; y: number; z: number; s: number; c: string }[] = []
-  const windows: { x: number; z: number; w: number; h: number; y: number; c: string }[] = []
+  const windows: { x: number; z: number; w: number; h: number; y: number; c: string; turn?: number }[] = []
   const trees: { x: number; z: number; s: number }[] = []
+  const blossoms: { x: number; z: number; c: string }[] = []
   const gateMeshes = new Map<number, THREE.Group>()
 
   const wallColor = (id: number) =>
     id === T.WALL_YELLOW || id === T.WINDOW_YELLOW ? C.yellow : id === T.WALL_LAV || id === T.WINDOW_LAV ? C.lav : C.cream
   const tileAt = (x: number, y: number) => map.tiles[y]?.[x] ?? T.GRASS
   const isWall = (id: number) => ([T.WALL_CREAM, T.WALL_YELLOW, T.WALL_LAV, T.WINDOW_CREAM, T.WINDOW_YELLOW, T.WINDOW_LAV, T.DOOR] as number[]).includes(id)
+  const isBuilding = (id: number) => isWall(id) || id === T.ROOF || id === T.EAVE
 
   for (let y = 0; y < H; y++)
     for (let x = 0; x < W; x++) {
       const id = map.tiles[y][x]
       const cx = x + 0.5
       const cz = y + 0.5
+      if (isBuilding(id) && (x + y) % 2 === 0) {
+        // windows on the sides and backs too
+        const side = { w: 0.5, h: 0.62, y: 1.3, c: '#F5DFA4' }
+        if (!isBuilding(tileAt(x - 1, y))) windows.push({ x: x - 0.015, z: cz, turn: -Math.PI / 2, ...side })
+        if (!isBuilding(tileAt(x + 1, y))) windows.push({ x: x + 1.015, z: cz, turn: Math.PI / 2, ...side })
+        if (!isBuilding(tileAt(x, y - 1))) windows.push({ x: cx, z: y - 0.015, turn: Math.PI, ...side })
+      }
       switch (id) {
         case T.WALL_CREAM:
         case T.WALL_YELLOW:
@@ -219,7 +234,10 @@ export function createGame3d(host: HTMLElement, data: Game3DData): Game3D {
           // the roof keeps rising toward the back of the building
           let k = 1
           while (k < 12 && tileAt(x, y + k) !== T.GRASS && !([T.PAVE, T.ROAD] as number[]).includes(tileAt(x, y + k)) && (isWall(tileAt(x, y + k)) || tileAt(x, y + k) === T.EAVE || tileAt(x, y + k) === T.ROOF)) k++
-          box(cx, cz, 1.02, 2.4 + 0.35 + (k - 1) * 0.32, 1.02, id === T.ROOF && tileAt(x, y - 1) !== T.ROOF ? C.roofBack : C.roof)
+          let front = y
+          while (tileAt(x, front) === T.EAVE || tileAt(x, front) === T.ROOF) front++
+          box(cx, cz, 1, 2.4, 1, wallColor(tileAt(x, front)))
+          box(cx, cz, 1.02, 0.35 + (k - 1) * 0.32, 1.02, id === T.ROOF && tileAt(x, y - 1) !== T.ROOF ? C.roofBack : C.roof, 2.4)
           break
         }
         case T.AWNING:
@@ -298,7 +316,7 @@ export function createGame3d(host: HTMLElement, data: Game3DData): Game3D {
           break
         case T.GRASS_FLOWER:
           ;[[0.25, 0.3], [0.7, 0.2], [0.4, 0.72], [0.78, 0.68]].forEach(([fx, fz], i) =>
-            box(x + fx, y + fz, 0.09, 0.14, 0.09, ['#DA887C', '#FFFAF0', '#EAA84C', '#B7A9CC'][i]),
+            blossoms.push({ x: x + fx, z: y + fz, c: ['#DA887C', '#FFFAF0', '#EAA84C', '#B7A9CC'][i] }),
           )
           break
         case T.ROAD_DASH:
@@ -360,10 +378,12 @@ export function createGame3d(host: HTMLElement, data: Game3DData): Game3D {
   const winMat = track(new THREE.MeshBasicMaterial({ color: '#FFFFFF' }))
   const wins = new THREE.InstancedMesh(winGeo, winMat, Math.max(1, windows.length))
   windows.forEach((w, i) => {
+    q.setFromEuler(new THREE.Euler(0, w.turn ?? 0, 0))
     m4.compose(v.set(w.x, w.y, w.z), q, s3.set(w.w, w.h, 1))
     wins.setMatrixAt(i, m4)
     wins.setColorAt(i, col.set(w.c))
   })
+  q.identity()
   scene.add(wins)
   const bulbGeo = track(new THREE.SphereGeometry(1, 10, 8))
   const bulbMat = track(new THREE.MeshBasicMaterial({ color: '#FFFFFF' }))
@@ -408,6 +428,17 @@ export function createGame3d(host: HTMLElement, data: Game3DData): Game3D {
   trunks.castShadow = canopies.castShadow = true
   canopies.receiveShadow = true
   scene.add(trunks, canopies)
+
+  // park flowers: a stem and a round little head
+  const heads = new THREE.InstancedMesh(track(new THREE.SphereGeometry(0.075, 8, 6)), track(new THREE.MeshStandardMaterial({ roughness: 0.8 })), blossoms.length)
+  const stems = new THREE.InstancedMesh(trunkGeo, track(new THREE.MeshStandardMaterial({ color: C.grassDark })), blossoms.length)
+  blossoms.forEach((b, i) => {
+    stems.setMatrixAt(i, m4.compose(v.set(b.x, 0, b.z), q, s3.set(0.12, 0.2, 0.12)))
+    heads.setMatrixAt(i, m4.compose(v.set(b.x, 0.22, b.z), q, s3.set(1, 0.75, 1)))
+    heads.setColorAt(i, col.set(b.c))
+  })
+  heads.castShadow = true
+  scene.add(stems, heads)
   if (xmas) {
     const caps = new THREE.InstancedMesh(canopyGeo, track(new THREE.MeshStandardMaterial({ color: '#F2F6FA', roughness: 0.9, flatShading: true })), trees.length)
     trees.forEach((t, i) => {
@@ -421,11 +452,22 @@ export function createGame3d(host: HTMLElement, data: Game3DData): Game3D {
   }
 
   // signs
-  for (const l of map.labels) {
+  const signs = map.labels.map((l) => {
     const sp = textSprite(l.text)
-    sp.position.set(l.tx, 5.2, l.ty + 1.2)
+    // street level: over the front door, or just above whatever the sign belongs to
+    let front = Math.floor(l.ty)
+    while (isBuilding(tileAt(Math.floor(l.tx), front)) || tileAt(Math.floor(l.tx), front) === T.AWNING) front++
+    const onWall = front > Math.floor(l.ty)
     scene.add(sp)
-  }
+    return { sp, x: l.tx, high: l.ty + 1.2, low: onWall ? front + 0.25 : l.ty + 0.9, lowY: onWall ? 2.75 : 1.9 }
+  })
+  const placeSigns = (top: boolean) => signs.forEach((s) => s.sp.position.set(s.x, top ? 5.2 : s.lowY, top ? s.high : s.low))
+
+  // how tall things are, tile by tile, so the street-level cameras stay out of walls
+  const tall: number[][] = map.tiles.map((row) => row.map((id) => (id === T.TREE ? 2 : 0)))
+  for (const b of boxes) if (b.w >= 0.9 && b.d >= 0.9 && b.y + b.h > 1) tall[Math.floor(b.z)][Math.floor(b.x)] = Math.max(tall[Math.floor(b.z)][Math.floor(b.x)], b.y + b.h)
+  for (const dx of [-1, 0, 1]) tall[map.stall.y][map.stall.x + dx] = 1.3
+  const tallAt = (x: number, z: number) => tall[Math.floor(z)]?.[Math.floor(x)] ?? 0
 
   // ---- characters (low-poly 3D, built from the avatar choices)
   let currentAvatar = { cfg: data.avatar, role: data.role }
@@ -456,6 +498,14 @@ export function createGame3d(host: HTMLElement, data: Game3DData): Game3D {
   simba.place(23.5, 22.75)
   const cat = new Cat(scene)
   cat.place(map.catSpot.x + 0.5, map.catSpot.y + 0.75)
+
+  // the fruit and flower corner
+  const stall = new THREE.Group()
+  stall.position.set(map.stall.x + 0.5, 0, map.stall.y + 0.5)
+  addPart(stall, 'stall')
+  const seller = addPart(stall, 'seller', { skin: SKINS[1] })
+  seller.position.set(-0.55, 0, -0.45)
+  scene.add(stall)
 
   // postcard pieces: small spinning sparkles
   const sparkleGeo = track(new THREE.OctahedronGeometry(0.16, 0))
@@ -555,6 +605,7 @@ export function createGame3d(host: HTMLElement, data: Game3DData): Game3D {
     festival = null
     festivalId = id
     map.walk[24][24] = map.walk[24][26] = id !== 'christmas' // the tree and the snowman stand here
+    tall[24][24] = tall[24][26] = id === 'christmas' ? 1.5 : 0
     if (id) festival = addFestival(scene, id, quality === 'light')
   }
   setFestival(festivalAt(new Date())?.id ?? null)
@@ -604,6 +655,16 @@ export function createGame3d(host: HTMLElement, data: Game3DData): Game3D {
     })
   }
 
+  // ---- camera state: from above, behind you, or through your eyes
+  let view: CameraView = data.camera
+  let yaw = 0 // 0 looks north (up the map), growing clockwise
+  let pitch = 0.3 // positive looks down
+  let lookedAt = -9 // when you last dragged the view
+  let turnTo: { yaw: number; pitch: number } | null = null // first person: face what you talk to
+  let tilted = false // looked down for something small; level out again on the next walk
+  let settled = 0 // keep drawing until then, so a turn can finish behind a dialogue
+  let dist = 4.6
+
   // ---- benches you can sit on (positions are shared through the normal presence x/y)
   const isBench = (tx: number, ty: number) => map.tiles[ty]?.[tx] === T.BENCH
   const placeSpotTiles = new Set(map.spots.filter((sp) => sp.kind === 'place').map((sp) => `${sp.tx},${sp.ty}`))
@@ -618,7 +679,9 @@ export function createGame3d(host: HTMLElement, data: Game3DData): Game3D {
     path = []
     player.place(tx + 0.5, ty + 0.55)
     player.facing = 0
+    player.faceAngle = null
     player.seated = true
+    if (view === 'eyes') yaw = Math.PI // enjoy the view
   }
   const standUp = () => {
     if (!seatedFrom) return
@@ -733,6 +796,16 @@ export function createGame3d(host: HTMLElement, data: Game3DData): Game3D {
       sitOn(tx, ty)
       return
     }
+    const about = view === 'top' ? undefined : liveSpots().find((s) => s.id === id)
+    if (about && Math.hypot(about.x - player.x, about.z - player.z) > 0.3) {
+      const heading = Math.atan2(about.x - player.x, about.z - player.z)
+      if (view === 'eyes') {
+        const low = ['cat', 'simba', 'koi'].includes(id) // small and near the ground
+        turnTo = { yaw: Math.PI - heading, pitch: low ? Math.min(0.75, Math.atan2(1.4, Math.hypot(about.x - player.x, about.z - player.z))) : 0.05 }
+      }
+      else player.faceAngle = heading
+      settled = clock + 0.9
+    }
     if (id === 'cat') catOpenUntil = clock + 1.3
     else if (id === 'simba') {
       simbaSpin = 0.9
@@ -768,7 +841,7 @@ export function createGame3d(host: HTMLElement, data: Game3DData): Game3D {
   const ground = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0)
   const ndc = new THREE.Vector2()
   const hit = new THREE.Vector3()
-  const onPointer = (e: PointerEvent) => {
+  const tap = (e: PointerEvent) => {
     const r = renderer.domElement.getBoundingClientRect()
     ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1)
     if (paw) return void paw.pointer(ndc)
@@ -785,12 +858,44 @@ export function createGame3d(host: HTMLElement, data: Game3DData): Game3D {
       walkTo({ x: Math.floor(s.x), y: Math.floor(s.z - 0.2) }, () => interact(id))
       return
     }
-    if (!ray.ray.intersectPlane(ground, hit)) return
-    const spot = nearest(hit.x, hit.z, 0.95)
+    const onGround = ray.ray.intersectPlane(ground, hit)
+    // at street level you point at walls, doors and stalls, not only at the ground
+    const wall = view === 'top' ? undefined : ray.intersectObjects([solids, stall], true)[0]
+    if (wall && (!onGround || wall.distance < camera.position.distanceTo(hit))) hit.copy(wall.point)
+    else if (!onGround) return
+    const spot = nearest(hit.x, hit.z, view === 'top' ? 0.95 : 1.3)
     if (spot) walkTo({ x: Math.floor(spot.x), y: Math.floor(spot.z - 0.2) }, () => interact(spot.id))
     else walkTo({ x: Math.floor(hit.x), y: Math.floor(hit.z) })
   }
+  // from above a touch walks; at street level a drag looks around and a tap walks
+  let drag: { id: number; x: number; y: number; moved: boolean } | null = null
+  const onPointer = (e: PointerEvent) => {
+    if (paw || view === 'top') return tap(e)
+    if (paused || drag) return
+    drag = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false }
+    renderer.domElement.setPointerCapture?.(e.pointerId)
+  }
+  const onPointerMove = (e: PointerEvent) => {
+    if (!drag || e.pointerId !== drag.id) return
+    const mx = e.clientX - drag.x
+    const my = e.clientY - drag.y
+    if (!drag.moved && Math.hypot(mx, my) < 8) return
+    drag = { id: drag.id, x: e.clientX, y: e.clientY, moved: true }
+    turnTo = null
+    tilted = false
+    yaw += mx * 0.006
+    pitch = Math.min(1, Math.max(view === 'eyes' ? -1 : -0.1, pitch + my * 0.0045))
+    lookedAt = clock
+  }
+  const onPointerUp = (e: PointerEvent) => {
+    if (!drag || e.pointerId !== drag.id) return
+    if (!drag.moved && e.type === 'pointerup') tap(e)
+    drag = null
+  }
   renderer.domElement.addEventListener('pointerdown', onPointer)
+  renderer.domElement.addEventListener('pointermove', onPointerMove)
+  renderer.domElement.addEventListener('pointerup', onPointerUp)
+  renderer.domElement.addEventListener('pointercancel', onPointerUp)
 
   // ---- bus
   const offs = [
@@ -856,6 +961,9 @@ export function createGame3d(host: HTMLElement, data: Game3DData): Game3D {
       autoQuality = q === 'auto'
       applyQuality(q === 'light' ? 'light' : 'pretty')
     }),
+    bus.on('camera', (c) => {
+      if (c !== view) setView(c)
+    }),
     bus.on('simbaAction', (kind) => {
       simbaTask = { kind, stage: 0, t: 0 }
       simbaGoal = null
@@ -896,11 +1004,77 @@ export function createGame3d(host: HTMLElement, data: Game3DData): Game3D {
     return null
   }
 
+  const setView = (next: CameraView) => {
+    if (view === 'top') yaw = Math.PI - player.group.rotation.y
+    view = next
+    pitch = next === 'eyes' ? 0.05 : 0.3
+    player.group.visible = next !== 'eyes'
+    if (next === 'top') player.faceAngle = null
+    placeSigns(next === 'top')
+    setLens()
+    fitCamera(true)
+  }
+  const setLens = () => {
+    const portrait = camera.aspect < 1
+    camera.fov = view === 'top' ? 40 : view === 'behind' ? (portrait ? 66 : 54) : portrait ? 78 : 66
+    camera.near = view === 'top' ? 0.1 : 0.05
+    camera.updateProjectionMatrix()
+  }
+
   // ---- camera follow
   const camPos = new THREE.Vector3()
   const look = new THREE.Vector3()
   const fitCamera = (snap: boolean, dt = 0) => {
     const portrait = camera.aspect < 1
+    if (turnTo !== null) {
+      const off = Math.atan2(Math.sin(turnTo.yaw - yaw), Math.cos(turnTo.yaw - yaw))
+      yaw += off * Math.min(1, dt * 6)
+      pitch += (turnTo.pitch - pitch) * Math.min(1, dt * 6)
+      tilted = true
+      if (Math.abs(off) + Math.abs(turnTo.pitch - pitch) < 0.01 || player.walking || view !== 'eyes') turnTo = null
+    } else if (tilted && player.walking && view === 'eyes') {
+      pitch += (0.05 - pitch) * Math.min(1, dt * 4)
+      if (Math.abs(pitch - 0.05) < 0.01) tilted = false
+    }
+    // a lower sun at street level, so the house fronts catch the light
+    if (view === 'top') sun.position.set(player.x - 9, 16, player.z + 7)
+    else sun.position.set(player.x - 8, 11, player.z + 13)
+    sun.target.position.set(player.x, 0, player.z)
+    if (view !== 'top') {
+      // your head, kept a little away from walls
+      let hx = player.x
+      let hz = player.z - 3 / 16
+      const gap = 0.3
+      if (tallAt(hx - gap, hz) > 1) hx = Math.floor(hx) + gap
+      if (tallAt(hx + gap, hz) > 1) hx = Math.ceil(hx) - gap
+      if (tallAt(hx, hz - gap) > 1) hz = Math.floor(hz) + gap
+      if (tallAt(hx, hz + gap) > 1) hz = Math.ceil(hz) - gap
+      const flat = Math.cos(pitch)
+      const fx = Math.sin(yaw) * flat
+      const fz = -Math.cos(yaw) * flat
+      const fy = -Math.sin(pitch)
+      if (view === 'eyes') {
+        const y = (player.seated ? 1.05 : 1.3) + (player.walking && !reduced ? Math.sin(clock * 11) * 0.025 : 0)
+        camera.position.set(hx, y, hz)
+        look.set(hx + fx, y + fy, hz + fz)
+      } else {
+        const want = portrait ? 5.2 : 4.6
+        let room = want
+        for (let d = 0.5; d < want; d += 0.15) {
+          const y = 1.45 - fy * d
+          if (y < 0.3 || tallAt(hx - fx * d, hz - fz * d) > y - 0.2) {
+            room = Math.max(0.5, d - 0.3)
+            break
+          }
+        }
+        dist = snap || room < dist ? room : dist + (room - dist) * (1 - Math.exp(-dt * 3))
+        camera.position.set(hx - fx * dist, 1.45 - fy * dist, hz - fz * dist)
+        look.set(hx, 1.45, hz)
+        player.group.visible = dist > 0.8
+      }
+      camera.lookAt(look)
+      return
+    }
     const back = portrait ? 12.5 : 10
     const up = portrait ? 14 : 11
     const tx = Math.min(Math.max(player.x, 5), W - 5)
@@ -916,10 +1090,7 @@ export function createGame3d(host: HTMLElement, data: Game3DData): Game3D {
       look.lerp(target, a)
     }
     camera.lookAt(look)
-    sun.position.set(player.x - 9, 16, player.z + 7)
-    sun.target.position.set(player.x, 0, player.z)
   }
-  fitCamera(true)
 
   // ---- loop
   let raf = 0
@@ -929,6 +1100,7 @@ export function createGame3d(host: HTMLElement, data: Game3DData): Game3D {
   let lastSent = { x: -1, y: -1, dir: -1 }
   let readySent = false
   let paw: Paw3D | null = null
+  setView(view)
   const tick = (now: number) => {
     raf = requestAnimationFrame(tick)
     const dt = Math.min(0.05, (now - last) / 1000)
@@ -948,21 +1120,22 @@ export function createGame3d(host: HTMLElement, data: Game3DData): Game3D {
       return
     }
     // A panel covers the street: keep the last frame and save the phone's battery.
-    if (paused && readySent) return
+    if (paused && readySent && clock > settled) return
 
     // player movement
     let dx = 0
     let dz = 0
     if (!paused) {
-      if (keys.has('arrowleft') || keys.has('a')) dx -= 1
-      if (keys.has('arrowright') || keys.has('d')) dx += 1
-      if (keys.has('arrowup') || keys.has('w')) dz -= 1
-      if (keys.has('arrowdown') || keys.has('s')) dz += 1
-      dx += dpad.dx
-      dz += dpad.dy
-      dx = Math.max(-1, Math.min(1, dx))
-      dz = Math.max(-1, Math.min(1, dz))
-      if (dx || dz) {
+      const held = (k: string) => (keys.has(k) ? 1 : 0)
+      const unitise = (n: number) => Math.max(-1, Math.min(1, n))
+      const turn = unitise(held('arrowright') - held('arrowleft') + dpad.dx)
+      const ahead = unitise(held('arrowup') + held('w') - held('arrowdown') - held('s') - dpad.dy)
+      const side = unitise(held('d') - held('a') + (view === 'eyes' ? 0 : turn))
+      if (view === 'eyes') yaw += turn * dt * 2.2 // ◀ ▶ turn your head, A and D step sideways
+      const facing = view === 'top' ? 0 : yaw
+      dx = side * Math.cos(facing) + ahead * Math.sin(facing)
+      dz = side * Math.sin(facing) - ahead * Math.cos(facing)
+      if (side || ahead || (view === 'eyes' && turn)) {
         path = []
         onArrive = null
       } else if (path.length) {
@@ -1004,7 +1177,19 @@ export function createGame3d(host: HTMLElement, data: Game3DData): Game3D {
       player.place(player.x, player.z)
       player.facing = facingOf(dx, dz, player.facing)
       player.walking = moved
+      if (view !== 'top') {
+        const heading = Math.atan2(dx, dz)
+        if (view === 'behind') player.faceAngle = heading
+        // the camera swings round behind you, unless you are looking around yourself
+        const off = Math.PI - heading - yaw
+        if (view === 'behind' && clock - lookedAt > 1.2) yaw += Math.sin(off) * dt * 1.6
+        if (view === 'eyes' && path.length) yaw += Math.atan2(Math.sin(off), Math.cos(off)) * Math.min(1, dt * 5)
+      }
     } else player.walking = false
+    if (view === 'eyes' && !player.seated) {
+      player.faceAngle = Math.PI - yaw
+      player.facing = facingOf(Math.sin(yaw), -Math.cos(yaw), player.facing)
+    }
     player.animate(dt, reduced)
 
     // share position in 2D pixel coordinates (same as the 2D game)
@@ -1117,6 +1302,7 @@ export function createGame3d(host: HTMLElement, data: Game3DData): Game3D {
     } else if ((simbaWait -= dt) <= 0) simbaGoal = pickSimbaGoal()
     simba.animate(dt, reduced)
     cat.animate(dt, clock < catOpenUntil, reduced)
+    if (!reduced) seller.rotation.set(0, Math.sin(clock * 0.9) * 0.18, Math.sin(clock * 1.8) * 0.025)
 
     // nearby interactable
     const near = paused ? null : nearest(player.x, player.z - 0.25, REACH)
@@ -1224,7 +1410,7 @@ export function createGame3d(host: HTMLElement, data: Game3DData): Game3D {
       if (w <= 0 || h <= 0) return
       renderer.setSize(w, h)
       camera.aspect = w / h
-      camera.updateProjectionMatrix()
+      setLens()
       paw?.resize(w / h)
     },
     startPawprints(d) {
@@ -1250,6 +1436,9 @@ export function createGame3d(host: HTMLElement, data: Game3DData): Game3D {
       window.removeEventListener('keyup', onKeyUp)
       window.removeEventListener('blur', onBlur)
       renderer.domElement.removeEventListener('pointerdown', onPointer)
+      renderer.domElement.removeEventListener('pointermove', onPointerMove)
+      renderer.domElement.removeEventListener('pointerup', onPointerUp)
+      renderer.domElement.removeEventListener('pointercancel', onPointerUp)
       scene.traverse((o) => {
         const m = o as THREE.Mesh
         if (m.isMesh && m.geometry) m.geometry.dispose()
@@ -1278,6 +1467,7 @@ export function createGame3d(host: HTMLElement, data: Game3DData): Game3D {
       emote: (e: string) => player.playEmote(e),
       setRain: (r: boolean) => ((raining = r), applySky()),
       face: (f: number) => (player.facing = f),
+      where: () => ({ x: player.x, z: player.z, yaw, pitch, dist, view }),
     }
     ;(window as unknown as { __ut3d?: unknown }).__ut3d = handle
   }

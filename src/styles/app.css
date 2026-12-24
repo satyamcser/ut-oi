@@ -579,6 +579,30 @@ textarea {
 .d.down {
   grid-area: 3 / 2;
 }
+.act {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+}
+.controls > .act {
+  pointer-events: none;
+}
+.act > * {
+  pointer-events: auto;
+}
+.cam-btn {
+  min-height: 44px;
+  padding: 4px 12px;
+  border: 3px solid var(--ink);
+  border-radius: 10px;
+  background: var(--paper);
+  color: var(--ink);
+  font-weight: 700;
+  font-size: 0.85rem;
+  box-shadow: 0 3px 0 var(--ink);
+  cursor: pointer;
+}
 .interact {
   max-width: 48vw;
   min-height: 64px;
@@ -729,6 +753,19 @@ textarea {
   gap: 6px;
   width: min(92vw, 420px);
   pointer-events: none;
+}
+body:has(.tutorial) .toasts {
+  top: 160px; /* under the first-visit hint */
+}
+@media (max-width: 560px) {
+  /* the top buttons wrap onto a second row here */
+  .tutorial,
+  .letter-flag {
+    top: 118px;
+  }
+  body:has(.tutorial) .toasts {
+    top: 212px;
+  }
 }
 .toast {
   padding: 8px 12px;

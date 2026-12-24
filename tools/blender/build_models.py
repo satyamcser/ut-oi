@@ -31,7 +31,7 @@ COLORS = {
     "fluff": "#FBFCFF", "grey": "#8E97A8", "greyDark": "#6E7686", "pink": "#F2B8C6", "tongue": "#F28CA5",
     "pine": "#3E6B4A", "pineDark": "#2F5A3E", "wood": "#5D4235", "snow": "#F7FAFF", "gold": "#FFE08A",
     "lightRed": "#FF7A6E", "lightGold": "#FFD27A", "lightBlue": "#8EC9FF",
-    "coral": "#DA887C", "lavender": "#B7A9CC", "carrot": "#F0843C", "blue": "#9CC7D6", "lid": "#9C95A3",
+    "coral": "#DA887C", "mango": "#F7B733", "dragonfruit": "#E0457B", "basket": "#B98A55", "blouse": "#8B79B5", "lavender": "#B7A9CC", "carrot": "#F0843C", "blue": "#9CC7D6", "lid": "#9C95A3",
 }
 
 def linear(c):
@@ -48,7 +48,7 @@ def material(name):
     m.use_nodes = True
     b = next(n for n in m.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
     b.inputs["Base Color"].default_value = (*rgb, 1)
-    b.inputs["Roughness"].default_value = 0.35 if name in ("ink", "lips") else 0.8
+    b.inputs["Roughness"].default_value = {"ink": 0.35, "lips": 0.35, "hair": 0.42}.get(name, 0.8)
     if name == "gold" or name.startswith("light"):
         b.inputs["Emission Color"].default_value = (*rgb, 1)
         b.inputs["Emission Strength"].default_value = 0.7
@@ -189,8 +189,7 @@ def patch(part, half_width, z0, z1, mat, off=0.003, nu=14, nv=10):
     grid(part, lambda u, v: head_pt((u * 2 - 1) * half_width(v), z0 + (z1 - z0) * v, off), nu, nv, mat, wrap=False)
 
 
-def head():
-    p = "body_head"
+def head(p="body_head"):
     grid(p, lambda u, v: head_pt(u * 2 * pi, ZC + RZ * cos(pi * v)), 32, 22, "skin")
     for s in (-1, 1):
         ball(p, (s * 0.262, 0.01, 1.215), (0.03, 0.045, 0.055), "skin", 12, 8)
@@ -271,7 +270,23 @@ def hairstyles():
     long = keyed([(-180, 0.50), (-150, 0.52), (-122, 0.56), (-112, 0.98), (-84, 1.0), (-76, 0.66), (-58, 0.62), (-50, 0.9), (-46, 1.27),
                   (-30, 1.315), (-15, 1.312), (0, 1.318), (12, 1.322), (17, 1.40), (23, 1.40), (28, 1.325), (46, 1.27),
                   (50, 0.9), (58, 0.62), (76, 0.66), (84, 1.0), (112, 0.98), (122, 0.56), (150, 0.52), (180, 0.50)])
-    hair_shell("body_hair_long", long, 0.034, (26, 0.012), 96, 24)
+    hair_shell("body_hair_long", long, 0.030, (26, 0.012), 96, 24)
+    # loose locks over the sheet: down to the hips at the back, over the shoulders in front
+    for i in range(13):
+        deg = 98 + i * 164 / 12
+        a = math.radians(deg)
+        end = 0.40 + 0.05 * abs(sin(i * 2.3)) + 0.10 * (abs(deg - 180) / 82) ** 2
+        sway = 0.03 * sin(i * 1.7)
+
+        def at(r, z, turn=0.0):
+            return (r * sin(a + turn), -r * cos(a + turn) * 0.92, z)
+        tube("body_hair_long", [at(0.262, 1.40), at(0.293, 1.22), at(0.288, 1.0), at(0.272, 0.78, sway), at(0.262, 0.58, sway * 2), at(0.235, end, sway)],
+             [0.004, 0.036, 0.044, 0.046, 0.040, 0.003], "hair", 9, 20, 0.62)
+    for s in (-1, 1):
+        for deg, end, r in ((60, 0.56, 0.036), (74, 0.60, 0.040), (88, 0.64, 0.036)):
+            a = math.radians(deg)
+            pts = [(0.270, 1.34), (0.296, 1.18), (0.282, 0.98), (0.262, 0.80), (0.232, end)]
+            tube("body_hair_long", [(s * q * sin(a), -q * cos(a) * 0.95 - (0.03 if z < 0.9 else 0), z) for q, z in pts], [0.004, r * 0.8, r, r * 0.95, 0.003], "hair", 9, 16, 0.62)
     # 2: bob
     hair_shell("body_hair_bob", both([(0, 1.318), (30, 1.312), (46, 1.27), (52, 1.05), (90, 1.02), (180, 1.02)]), 0.04, (20, 0.012), 72, 18, 0.05)
     # 3: bun
@@ -518,6 +533,107 @@ def christmas():
           at=Matrix.Translation((0, 0, 1.115)) @ Matrix.Rotation(0.1, 4, "Y"))
 
 
+# ------------------------------------------------------------------ the fruit and flower corner
+
+def corner_stall():
+    # the seller: nón lá, a purple blouse, and a bunch of flowers ready to hand over
+    p = "seller"
+    head(p)
+    for s in (-1, 1):  # happy closed eyes
+        face_line(p, [(s * 0.29, 1.222), (s * 0.41, 1.246), (s * 0.54, 1.222)], [0.004, 0.009, 0.004], "ink", 0.004)
+        ball(p, head_pt(s * 0.66, 1.162, -0.001), (0.036, 0.006, 0.02), "blush", 12, 8, turned(s * 0.66))
+    face_line(p, [(-0.17, 1.128), (0, 1.098), (0.17, 1.128)], [0.002, 0.010, 0.002], "lips", 0.003)
+    hair_shell(p, both([(0, 1.42), (30, 1.40), (52, 1.34), (68, 1.17), (84, 1.24), (120, 1.14), (180, 1.08)]), 0.024, (30, 0.010), 48, 12)
+    ball(p, (0, 0.27, 1.12), (0.10, 0.09, 0.09), "hair", 14, 10)
+    lathe(p, [(0.0, 0.30), (0.05, 0.262), (0.38, 0.0), (0.38, -0.012), (0.05, 0.235), (0.0, 0.26)], ["straw", "strawDark"], 32, rows=20,
+          row_mat=lambda j: 1 if j in (3, 6, 8) else 0, at=Matrix.Translation((0, 0.07, 1.42)) @ Matrix.Rotation(-0.42, 4, "X"))
+    lathe(p, [(0.19, 0.40), (0.165, 0.55), (0.155, 0.70), (0.160, 0.82), (0.12, 0.93), (0.064, 0.975), (0.0, 0.98)], "blouse", 24, 0.8)
+    for s in (-1, 1):
+        lathe(p, [(0.0, 0.45), (0.085, 0.43), (0.08, 0.2), (0.085, 0.06), (0.0, 0.06)], "pants", 14, at=Matrix.Translation((s * 0.085, 0, 0)))
+        ball(p, (s * 0.085, -0.03, 0.04), (0.062, 0.1, 0.045), "shoe", 12, 7)
+        tube(p, [(s * 0.17, 0, 0.88), (s * 0.24, -0.06, 0.74), (s * 0.17, -0.22, 0.70)], [0.058, 0.056, 0.052], "blouse", 12, 10)
+        ball(p, (s * 0.155, -0.26, 0.70), 0.045, "skin", 12, 8)
+    for i, c in enumerate(("santa", "flower", "pink", "white", "lavender")):
+        a = i / 5 * 2 * pi
+        top = Vector((0.15 + 0.07 * cos(a), -0.30 + 0.05 * sin(a), 0.90 + 0.02 * (i % 2)))
+        tube(p, [(0.155, -0.27, 0.62), tuple(top)], 0.007, "stem", 5, 3)
+        ball(p, top, (0.045, 0.045, 0.036), c, 10, 7)
+
+    p = "stall"
+
+    def slab(x0, x1, y0, y1, z0, z1, mat):
+        v = [(x, y, z) for z in (z0, z1) for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1))]
+        for quad in ((0, 1, 2, 3), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)):
+            add(p, [v[i] for i in quad], [(0, 1, 2, 3)], mat)
+
+    # two wooden steps of baskets
+    slab(-1.20, -0.02, -0.36, -0.04, 0.27, 0.31, "wood")
+    slab(-1.20, -0.02, -0.04, 0.22, 0.47, 0.51, "wood")
+    for x in (-1.16, -0.06):
+        for y, z in ((-0.33, 0.27), (0.19, 0.47)):
+            slab(x - 0.03, x + 0.03, y - 0.03, y + 0.03, 0, z, "wood")
+
+    def basket(x, y, z):
+        lathe(p, [(0.0, 0.0), (0.12, 0.0), (0.165, 0.09), (0.178, 0.095), (0.165, 0.075), (0.0, 0.055)], "basket", 18, at=Matrix.Translation((x, y, z)))
+        return [(x, y, z + 0.15)] + [(x + 0.095 * cos(k * pi / 3), y + 0.095 * sin(k * pi / 3), z + 0.095) for k in range(6)]
+
+    for c in basket(-1.0, -0.2, 0.31):
+        ball(p, c, (0.048, 0.062, 0.046), "mango", 10, 7, turned(c[0] * 40))
+    for c in basket(-0.61, -0.2, 0.31):
+        ball(p, c, (0.052, 0.052, 0.06), "dragonfruit", 10, 7)
+        for k in range(3):
+            a = k * 2.1 + c[0] * 9
+            tube(p, [(c[0] + 0.03 * cos(a), c[1] + 0.03 * sin(a), c[2] + 0.035), (c[0] + 0.052 * cos(a), c[1] + 0.052 * sin(a), c[2] + 0.085)], [0.014, 0.003], "stem", 5, 2)
+    for c in basket(-0.22, -0.2, 0.31):
+        ball(p, c, 0.052, "carrot", 10, 7)
+        ball(p, (c[0], c[1], c[2] + 0.05), (0.014, 0.014, 0.007), "stem", 6, 4)
+    basket(-0.95, 0.09, 0.51)
+    for i in range(6):  # bananas
+        a = (i - 2.5) * 0.24
+        tube(p, [(-0.95 + 0.02 * a, 0.17, 0.68), (-0.95 + 0.13 * sin(a), 0.10, 0.665), (-0.95 + 0.20 * sin(a), 0.01, 0.60)], [0.014, 0.034, 0.012], "flower", 8, 6)
+    for x, y, z, r in ((-0.15, -0.52, 0.12, 0.13), (-0.40, -0.50, 0.105, 0.115)):  # watermelons on the pavement
+        grid(p, lambda u, v: (r * sin(pi * v) * sin(2 * pi * u), -r * sin(pi * v) * cos(2 * pi * u), r * 0.92 * cos(pi * v)), 24, 10, ["pineDark"], at=Matrix.Translation((x, y, z)))
+        for k in range(6):
+            a = k * pi / 3
+            tube(p, [(x + r * 1.005 * sin(t) * cos(a), y + r * 1.005 * sin(t) * sin(a), z + r * 0.925 * cos(t)) for t in (0.25, 0.9, 1.57, 2.2)], [0.004, 0.012, 0.014, 0.008], "stem", 5, 9, 0.5)
+
+    # the bicycle, side on, with a mountain of flowers on the back
+    rear, front = Vector((0.42, 0.0, 0.25)), Vector((1.12, 0.0, 0.25))
+    for hub in (rear, front):
+        tube(p, [hub + Vector((0.25 * cos(k / 24 * 2 * pi), 0, 0.25 * sin(k / 24 * 2 * pi))) for k in range(25)], 0.016, "ink", 7, 48)
+        for k in range(4):
+            d = Vector((0.24 * cos(k * pi / 4), 0, 0.24 * sin(k * pi / 4)))
+            tube(p, [hub - d, hub + d], 0.004, "greyDark", 4, 2)
+        ball(p, hub, 0.028, "greyDark", 8, 6)
+    crank, seat, stem = Vector((0.72, 0, 0.24)), Vector((0.64, 0, 0.60)), Vector((1.02, 0, 0.58))
+    for a, b in ((rear, crank), (rear, seat), (crank, seat), (crank, stem), (seat - Vector((0, 0, 0.06)), stem), (stem, front), (stem, stem + Vector((-0.02, 0, 0.16)))):
+        tube(p, [a, b], 0.017, "stripe", 7, 2)
+    ball(p, seat + Vector((-0.01, 0, 0.03)), (0.085, 0.045, 0.028), "ink", 12, 7)
+    tube(p, [(0.96, -0.17, 0.76), (1.0, -0.10, 0.76), (1.0, 0.10, 0.76), (0.96, 0.17, 0.76)], 0.013, "ink", 7)
+    lathe(p, [(0.0, 0.0), (0.20, 0.0), (0.27, 0.17), (0.285, 0.175), (0.26, 0.14), (0.0, 0.12)], "basket", 22, 0.85, at=Matrix.Translation((0.36, 0, 0.53)))
+    colours = ("santa", "flower", "pink", "white", "lavender", "coral", "dragonfruit")
+    n = 34
+    for i in range(n):  # evenly spread over a dome
+        t = (i + 0.5) / n
+        a, ring = i * 2.39996, 0.33 * t ** 0.5
+        c = Vector((0.36 + ring * cos(a), ring * sin(a) * 0.85, 0.75 + 0.27 * (1 - t) ** 0.7))
+        ball(p, c, (0.062, 0.062, 0.05), colours[(i * 3) % 7], 9, 6)
+        ball(p, c + Vector((0, -0.012, 0.043)), 0.02, "flower" if colours[(i * 3) % 7] != "flower" else "carrot", 6, 4)
+    for i in range(12):
+        a = i / 12 * 2 * pi
+        ball(p, (0.36 + 0.31 * cos(a), 0.27 * sin(a), 0.72), (0.075, 0.03, 0.02), "stem", 8, 5, turned(a) @ Matrix.Rotation(0.5, 4, "Y"))
+    # two buckets of tall sunflowers by the front wheel
+    for x, y in ((0.86, -0.36), (1.12, -0.32)):
+        lathe(p, [(0.0, 0.0), (0.085, 0.0), (0.11, 0.19), (0.115, 0.19), (0.10, 0.15), (0.0, 0.15)], "blue", 16, at=Matrix.Translation((x, y, 0)))
+        for k in range(4):
+            a = k * pi / 2 + x * 5
+            top = Vector((x + 0.085 * cos(a), y + 0.085 * sin(a), 0.46 + 0.05 * (k % 2)))
+            tube(p, [(x, y, 0.14), tuple(top)], 0.008, "stem", 5, 3)
+            m = Matrix.Translation(top) @ Matrix.Rotation(0.75, 4, "X")
+            ball(p, top, (0.075, 0.075, 0.014), "flower", 14, 6, Matrix.Rotation(0.75, 4, "X"))
+            ball(p, m @ Vector((0, 0, 0.012)), (0.036, 0.036, 0.014), "wood", 10, 6, Matrix.Rotation(0.75, 4, "X"))
+
+
 head()
 face_ut()
 face_satyam()
@@ -529,6 +645,7 @@ aodai("satyam", "amber", "amberDark", "cream", False)
 accessories()
 pets()
 christmas()
+corner_stall()
 
 # ------------------------------------------------------------------ one object per part, then export
 
@@ -576,6 +693,7 @@ if len(args) > 1:
     legs = [("simba_leg", (sx * 0.1, sy * 0.2, 0.3)) for sx in (-1, 1) for sy in (-1, 1)]
     show(["simba_body", "simba_scarf", ("simba_tail", (0, 0.3, 0.5)), *legs], 6.75, 0.0, 0.6)
     show(["cat_body", "cat_head", "cat_eye_shut"], 7.75, -0.1)
+    show(["stall", ("seller", (-0.55, 0.5, 0))], 10.0)
     ground = bpy.data.meshes.new("ground")
     ground.from_pydata([(-20, -8, 0), (30, -8, 0), (30, 20, 0), (-20, 20, 0)], [], [(0, 1, 2, 3)])
     ground.materials.append(material("blue"))
@@ -590,14 +708,14 @@ if len(args) > 1:
     sun.rotation_euler = (0.75, 0.15, -0.5)
     scene.collection.objects.link(sun)
     cam = bpy.data.objects.new("cam", bpy.data.cameras.new("cam"))
-    cam.data.type, cam.data.ortho_scale = "ORTHO", 11.2
-    cam.location, cam.rotation_euler = (2.85, -10, 2.6), (math.radians(80), 0, 0)
+    cam.data.type, cam.data.ortho_scale = "ORTHO", 14.6
+    cam.location, cam.rotation_euler = (4.4, -10, 2.6), (math.radians(80), 0, 0)
     scene.collection.objects.link(cam)
     scene.camera = cam
     scene.render.engine = "CYCLES"
     scene.cycles.samples = 8
     scene.cycles.use_denoising = True
     scene.view_settings.view_transform = "Standard"
-    scene.render.resolution_x, scene.render.resolution_y = 1900, 560
+    scene.render.resolution_x, scene.render.resolution_y = 2300, 560
     scene.render.filepath = __import__("os").path.abspath(args[1])
     bpy.ops.render.render(write_still=True)

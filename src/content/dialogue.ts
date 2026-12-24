@@ -22,7 +22,7 @@ export const PLAYER_TITLE: Record<Role, string> = {
   ut: 'Professor Út · Vietnamese Tutor & Chief Coffee Inspector',
 }
 
-export type Speaker = 'Út' | 'Satyam' | 'Sleepy Cat' | 'Simba' | 'SYSTEM' | 'Coffee machine' | 'Reviewer' | 'Chalkboard'
+export type Speaker = 'Út' | 'Satyam' | 'Sleepy Cat' | 'Simba' | 'SYSTEM' | 'Coffee machine' | 'Reviewer' | 'Chalkboard' | 'Corner seller'
 export interface Line {
   who: Speaker
   text: string
@@ -94,6 +94,40 @@ export const SIMBA_LINES: Line[][] = [
     { who: 'SYSTEM', text: 'Simba has been formally accused of excessive enthusiasm.' },
     { who: 'Simba', text: 'WOOF. (pleads not guilty)' },
   ],
+]
+
+/** The fruit and flower corner: a little chat, then something to hold. Nothing is saved. */
+export const STALL: { item: string; lines: Line[] }[] = [
+  {
+    item: '🥭',
+    lines: [
+      { who: 'Corner seller', text: 'Hoa tươi, quả ngọt đây! (Fresh flowers, sweet fruit!)' },
+      { who: 'Corner seller', text: 'This mango is very sweet. Sweeter than most poems.' },
+      { who: 'SYSTEM', text: 'You got one mango. Price: one smile.' },
+    ],
+  },
+  {
+    item: '🌸',
+    lines: [
+      { who: 'Corner seller', text: 'Flowers? For someone special, or for the cat?' },
+      { who: 'Corner seller', text: 'The cat has already chosen. She chose to sleep on them.' },
+      { who: 'SYSTEM', text: 'You got a small bunch of flowers. They suit you.' },
+    ],
+  },
+  {
+    item: '🍊',
+    lines: [
+      { who: 'Corner seller', text: 'Tangerines! Peel one, share half. That is the rule of this corner.' },
+      { who: 'SYSTEM', text: 'You got one tangerine. Half of it is already promised to someone.' },
+    ],
+  },
+  {
+    item: '🌻',
+    lines: [
+      { who: 'Corner seller', text: 'These sunflowers came by bicycle this morning. The bicycle did most of the work.' },
+      { who: 'SYSTEM', text: 'You got one sunflower. It keeps turning toward you.' },
+    ],
+  },
 ]
 
 export const MISC = {

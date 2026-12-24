@@ -123,6 +123,10 @@ export class HanoiOverworld extends Phaser.Scene {
     const W0 = m.tiles[0].length * 16
     this.add.rectangle(W0 / 2, 33.5 * 16 + 8, W0, 4 * 16, 0xf6d49a, 0.12).setDepth(6).setBlendMode(Phaser.BlendModes.ADD)
 
+    // the fruit and flower corner
+    for (const dx of [-1, 0, 1]) layer.getTileAt(m.stall.x + dx, m.stall.y).setCollision(true)
+    this.add.image(m.stall.x * 16 + 8, m.stall.y * 16 + 15, 'stall').setOrigin(0.5, 1).setDepth(m.stall.y * 16 + 14)
+
     if (isChristmas()) this.addChristmas()
 
     // Spots

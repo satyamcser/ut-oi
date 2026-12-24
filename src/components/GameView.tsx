@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent as RPointerEvent } from 'react'
 import type Phaser from 'phaser'
-import { CAT_LINES, FIRST_CAFE, MISC, TITLE, ZONE_INTRO, type Line } from '../content/dialogue'
+import { CAT_LINES, FIRST_CAFE, MISC, STALL, TITLE, ZONE_INTRO, type Line } from '../content/dialogue'
 import { PIECE_IDS, type GameId, type PieceId, type ZoneId } from '../content/ids'
 import type { Direction } from '../content/phrases'
 import { friendlyError } from '../data/backend'
 import { bus } from '../game/bus'
 import { pawprintScore } from '../game/map/courtyardMaze'
-import { useSettings } from '../hooks/useSettings'
+import { useSettings, type CameraView } from '../hooks/useSettings'
 import { nameOf, useWorld } from '../hooks/useWorld'
 import { coffeePoints } from '../utils/games'
 import { CHAPTERS, chapterFor, nextChapter, sharedMemories } from '../content/chapters'
@@ -44,6 +44,12 @@ type Overlay =
   | null
 
 type GameModule = typeof import('../game/createGame')
+const CAMERAS: Record<CameraView, { name: string; next: CameraView; hint: string }> = {
+  behind: { name: 'Behind you', next: 'eyes', hint: 'Behind you. Drag the picture to look around.' },
+  eyes: { name: 'Your eyes', next: 'top', hint: 'Through your eyes. Drag to look, ◀ ▶ to turn.' },
+  top: { name: 'From above', next: 'behind', hint: 'From above, like a little map.' },
+}
+
 type Mounted = { kind: '2d'; g: Phaser.Game; mod: GameModule } | { kind: '3d'; h: import('../game3d/createGame3d').Game3D }
 
 export function GameView() {
@@ -97,6 +103,9 @@ export function GameView() {
   useEffect(() => {
     if (ready) bus.emit('quality', settings.quality)
   }, [ready, settings.quality])
+  useEffect(() => {
+    if (ready) bus.emit('camera', settings.camera)
+  }, [ready, settings.camera])
   // wishes on the river: the newest lantern postcards
   const lanternKey = world.postcards
     .filter((p) => p.text.startsWith(LANTERN_MARK))
@@ -211,6 +220,7 @@ export function GameView() {
   }
   const bellCount = useRef(0)
   const catLine = useRef(0)
+  const stallVisit = useRef(0)
   const firstVisit = useRef(Boolean(me && me.visited.length === 0))
   const [showTutorial, setShowTutorial] = useState(firstVisit.current)
 
@@ -238,6 +248,7 @@ export function GameView() {
         firstVisit: firstVisit.current,
         chapter,
         quality: settings.quality,
+        camera: settings.camera,
       }
       if (view === '3d') {
         try {
@@ -377,6 +388,14 @@ export function GameView() {
             toast(MISC.koi)
             void unlock({ egg: 'koi_follow' })
             return
+          case 'stall': {
+            const { item, lines } = STALL[stallVisit.current++ % STALL.length]
+            say(lines, () => {
+              play('good')
+              bus.emit('emote', item)
+            })
+            return
+          }
           case 'notice':
             setOverlay({ k: 'notice' })
             return
@@ -427,6 +446,12 @@ export function GameView() {
     }
   }
   const dpadUp = () => bus.emit('dpad', { dx: 0, dy: 0 })
+  const cam = CAMERAS[settings.camera]
+  const nextCamera = () => {
+    play('tap')
+    setSettings({ camera: cam.next })
+    toast(CAMERAS[cam.next].hint)
+  }
 
   if (!me || !role || !user) return null
   const points = coffeePoints(scores, user.uid, me.pieces.length)
@@ -532,9 +557,16 @@ export function GameView() {
               ▼
             </button>
           </div>
-          <button className={`interact ${near ? 'on' : ''}`} disabled={!near} onClick={() => bus.emit('press')}>
-            {near ? near.label : 'Walk closer to something'}
-          </button>
+          <div className="act">
+            {view === '3d' && (
+              <button className="cam-btn" onClick={nextCamera} aria-label={`Camera: ${cam.name}. Tap to change.`}>
+                🎥 {cam.name}
+              </button>
+            )}
+            <button className={`interact ${near ? 'on' : ''}`} disabled={!near} onClick={() => bus.emit('press')}>
+              {near ? near.label : 'Walk closer to something'}
+            </button>
+          </div>
         </div>
       )}
 

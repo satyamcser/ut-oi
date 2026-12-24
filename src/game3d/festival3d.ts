@@ -56,7 +56,13 @@ export function addFestival(scene: THREE.Scene, id: FestivalId, light: boolean):
     const pos = new Float32Array(count * 3)
     const geo = g(new THREE.BufferGeometry())
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3))
-    const pts = new THREE.Points(geo, m(new THREE.PointsMaterial({ color: '#FFFFFF', size: 0.09 })))
+    const flake = m(new THREE.PointsMaterial({ color: '#FFFFFF', size: 0.09 }))
+    // round flakes that stay small, even right in front of your eyes
+    flake.onBeforeCompile = (s) => {
+      s.vertexShader = s.vertexShader.replace('#include <logdepthbuf_vertex>', 'gl_PointSize = min(gl_PointSize, 8.0);\n#include <logdepthbuf_vertex>')
+      s.fragmentShader = s.fragmentShader.replace('#include <logdepthbuf_fragment>', 'if (length(gl_PointCoord - 0.5) > 0.5) discard;\n#include <logdepthbuf_fragment>')
+    }
+    const pts = new THREE.Points(geo, flake)
     pts.frustumCulled = false
     root.add(pts)
     const seed = (i: number, cx: number, cz: number, any: boolean) => pos.set([cx + (Math.random() - 0.5) * 26, any ? Math.random() * 10 : 10, cz + (Math.random() - 0.5) * 26], i * 3)
