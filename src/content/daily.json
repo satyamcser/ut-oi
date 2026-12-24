@@ -1,3 +1,14 @@
 {
-  "days": []
+  "days": [
+    {
+      "date": "2026-12-24",
+      "from": "cat",
+      "lines": [
+        "[The Sleepy Cat is lying inside an empty gift box. The box is much too small.]",
+        "It is Christmas Eve. I have wrapped nothing. I have, however, tested every box.",
+        "This one is the best. It is no longer available."
+      ],
+      "note": "You put the lid gently over the cat's tail. It purrs, then pretends it did not."
+    }
+  ]
 }
