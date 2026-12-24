@@ -1,10 +1,11 @@
 import Phaser from 'phaser'
+import { dailyProps } from '../../content/daily'
 import { isChristmas } from '../../content/festivals'
 import type { PieceId, Role, ZoneId } from '../../content/ids'
 import type { AvatarConfig } from '../../models/types'
-import { BLOCKING, T } from '../art/pixels'
+import { BLOCKING, makeProp, T } from '../art/pixels'
 import { bus } from '../bus'
-import { buildHanoiMap, type HanoiMap, type SpotDef } from '../map/hanoiMap'
+import { buildHanoiMap, DAILY_SPOTS, type HanoiMap, type SpotDef } from '../map/hanoiMap'
 import { nearestSpot, type Pt } from '../systems/movement'
 import { Walker, zoomFor } from '../systems/walker'
 import { ensureBaseTextures, IDLE_FRAME, setAvatarTexture, WALK_ANIM } from '../textures'
@@ -126,6 +127,17 @@ export class HanoiOverworld extends Phaser.Scene {
     // the fruit and flower corner
     for (const dx of [-1, 0, 1]) layer.getTileAt(m.stall.x + dx, m.stall.y).setCollision(true)
     this.add.image(m.stall.x * 16 + 8, m.stall.y * 16 + 15, 'stall').setOrigin(0.5, 1).setDepth(m.stall.y * 16 + 14)
+
+    // the small daily objects
+    for (const p of dailyProps()) {
+      const { x, y } = DAILY_SPOTS[p.spot]
+      const key = `daily-${p.spot}`
+      if (this.textures.exists(key)) this.textures.remove(key)
+      this.textures.addCanvas(key, makeProp(p))
+      m.walk[y][x] = false
+      layer.getTileAt(x, y).setCollision(true)
+      this.add.image(x * 16 + 8, y * 16 + 15, key).setOrigin(0.5, 1).setDepth(y * 16 + 14)
+    }
 
     if (isChristmas()) this.addChristmas()
 

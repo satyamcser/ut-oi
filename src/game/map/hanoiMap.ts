@@ -1,5 +1,6 @@
 // The little Hanoi street, painted tile by tile. Pure data (unit-tested): a
 // tile grid, a walkability grid, interactable spots and a few labels.
+import type { DailySpot } from '../../content/daily'
 import type { PieceId, Role, ZoneId } from '../../content/ids'
 import type { SceneId } from '../../content/moments'
 import { BLOCKING, T } from '../art/pixels'
@@ -7,6 +8,15 @@ import type { Grid, Pt } from '../systems/movement'
 
 export const MAP_W = 46
 export const MAP_H = 56
+
+/** Where the small daily objects stand: open tiles that never block a path or a door. */
+export const DAILY_SPOTS: Record<DailySpot, Pt> = {
+  benches: { x: 25, y: 19 },
+  fence: { x: 20, y: 21 },
+  trees: { x: 21, y: 26 },
+  cafe: { x: 15, y: 7 },
+  pavement: { x: 12, y: 14 },
+}
 
 export type SpotKind = 'zone' | 'bell' | 'chalkboard' | 'cat' | 'koi' | 'notice' | 'piece' | 'simba' | 'questmap' | 'gate' | 'place' | 'postbox' | 'lantern' | 'stall'
 

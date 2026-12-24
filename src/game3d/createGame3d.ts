@@ -10,7 +10,7 @@ import type { PieceId, Role, ZoneId } from '../content/ids'
 import type { AvatarConfig } from '../models/types'
 import { SKINS, T } from '../game/art/pixels'
 import { bus, typingInForm } from '../game/bus'
-import { buildHanoiMap, type HanoiMap, type SpotDef } from '../game/map/hanoiMap'
+import { buildHanoiMap, DAILY_SPOTS, type HanoiMap, type SpotDef } from '../game/map/hanoiMap'
 import { facingOf, findPath, type Pt } from '../game/systems/movement'
 import { Cat, Husky, Person } from './figures'
 import type { CameraView } from '../hooks/useSettings'
@@ -18,6 +18,7 @@ import { addPart, disposeTints } from './models'
 import { rainyDay, skyAt } from './sky'
 import { createPaw3d, type Paw3D } from './pawprints3d'
 import { textSprite } from './util'
+import { dailyProps } from '../content/daily'
 import { festivalAt, isChristmas, type FestivalId } from '../content/festivals'
 import { addFestival, type FestivalDecor } from './festival3d'
 
@@ -506,6 +507,23 @@ export function createGame3d(host: HTMLElement, data: Game3DData): Game3D {
   const seller = addPart(stall, 'seller', { skin: SKINS[1] })
   seller.position.set(-0.55, 0, -0.45)
   scene.add(stall)
+
+  // the small daily objects: every pixel becomes a little block
+  for (const p of dailyProps()) {
+    const at = DAILY_SPOTS[p.spot]
+    const px = p.rows.flatMap((row, y) => [...row].flatMap((ch, x) => (ch === '.' ? [] : [{ x, y, c: p.colors[ch] }])))
+    const blocks = new THREE.InstancedMesh(unit, track(new THREE.MeshStandardMaterial({ roughness: 0.8 })), px.length)
+    px.forEach((b, i) => {
+      m4.compose(v.set((b.x + 0.5 - p.rows[0].length / 2) / 16, (p.rows.length - 1 - b.y) / 16, 0), q, s3.set(1 / 16, 1 / 16, 3 / 16))
+      blocks.setMatrixAt(i, m4)
+      blocks.setColorAt(i, col.set(b.c))
+    })
+    blocks.position.set(at.x + 0.5, 0, at.y + 0.6)
+    blocks.castShadow = true
+    scene.add(blocks)
+    map.walk[at.y][at.x] = false
+    tall[at.y][at.x] = p.rows.length / 16
+  }
 
   // postcard pieces: small spinning sparkles
   const sparkleGeo = track(new THREE.OctahedronGeometry(0.16, 0))

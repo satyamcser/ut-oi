@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent as RPointerEvent } from 'react'
 import type Phaser from 'phaser'
+import { dailyFrom, dailyNews, todaysSurprise } from '../content/daily'
 import { CAT_LINES, FIRST_CAFE, MISC, STALL, TITLE, ZONE_INTRO, type Line } from '../content/dialogue'
 import { PIECE_IDS, type GameId, type PieceId, type ZoneId } from '../content/ids'
 import type { Direction } from '../content/phrases'
 import { friendlyError } from '../data/backend'
 import { bus } from '../game/bus'
 import { pawprintScore } from '../game/map/courtyardMaze'
+import { useNotifications } from '../hooks/useNotifications'
 import { useSettings, type CameraView } from '../hooks/useSettings'
 import { nameOf, useWorld } from '../hooks/useWorld'
 import { coffeePoints } from '../utils/games'
@@ -164,6 +166,7 @@ export function GameView() {
     }
   }, [sharing, pushPresence])
   const theyAreHere = Boolean(sharing && theirPresence?.share && theirPresence.here && theirPresence.updatedAt && clock - theirPresence.updatedAt < 45000)
+  useNotifications(theyAreHere)
   useEffect(() => {
     if (ready) bus.emit('presence', theyAreHere && theirPresence ? { x: theirPresence.x, y: theirPresence.y, dir: theirPresence.dir, emote: theirPresence.emote, emoteAt: theirPresence.emoteAt } : null)
   }, [ready, theyAreHere, theirPresence])
@@ -221,8 +224,15 @@ export function GameView() {
   const bellCount = useRef(0)
   const catLine = useRef(0)
   const stallVisit = useRef(0)
+  const newsShown = useRef(false)
   const firstVisit = useRef(Boolean(me && me.visited.length === 0))
   const [showTutorial, setShowTutorial] = useState(firstVisit.current)
+  useEffect(() => {
+    const today = todaysSurprise()
+    if (!ready || !today || firstVisit.current || newsShown.current) return
+    newsShown.current = true
+    toast(`✨ ${dailyNews(today)}`)
+  }, [ready, toast])
 
   const say = useCallback((lines: Line[], then?: () => void) => setDialogue({ lines, i: 0, then }), [])
 
@@ -366,16 +376,19 @@ export function GameView() {
           }
           case 'chalkboard':
             say([
+              ...(dailyFrom('chalkboard')[0]?.lines ?? []),
               { who: 'Chalkboard', text: 'COFFEE FEES: one lesson = one iced coffee. Lessons given: many. Coffees paid: 0.' },
               { who: 'SYSTEM', text: MISC.coffeeFees },
             ])
             void unlock({ egg: 'coffee_fees' })
             return
-          case 'cat':
+          case 'cat': {
             play('meow')
-            say(CAT_LINES[catLine.current++ % CAT_LINES.length])
+            const cat = [...dailyFrom('cat').map((d) => d.lines), ...CAT_LINES]
+            say(cat[catLine.current++ % cat.length])
             void unlock({ egg: 'sleepy_cat' }).then(() => unlock({ badge: 'certified_cat_inspector' }))
             return
+          }
           case 'simba':
             play('woof')
             setOverlay({ k: 'simba' })
@@ -389,7 +402,8 @@ export function GameView() {
             void unlock({ egg: 'koi_follow' })
             return
           case 'stall': {
-            const { item, lines } = STALL[stallVisit.current++ % STALL.length]
+            const stall = [...dailyFrom('seller'), ...STALL]
+            const { item, lines } = stall[stallVisit.current++ % stall.length]
             say(lines, () => {
               play('good')
               bus.emit('emote', item)

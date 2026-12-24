@@ -1,6 +1,7 @@
 // Original pixel art, drawn programmatically onto canvases (no image files,
 // no borrowed assets). Everything is authored at 1 px = 1 pixel and scaled up
 // with nearest-neighbour filtering.
+import type { DailyProp } from '../../content/daily'
 import { isChristmas } from '../../content/festivals'
 import type { Role } from '../../content/ids'
 import type { AvatarConfig } from '../../models/types'
@@ -829,6 +830,14 @@ export function makeXmasTree(): HTMLCanvasElement {
 }
 
 /** The corner seller: baskets of fruit, and a bicycle loaded with flowers. */
+/** One of the small daily objects (content/daily.json). */
+export function makeProp(p: DailyProp): HTMLCanvasElement {
+  const c = makeCanvas(p.rows[0].length, p.rows.length)
+  const ctx = c.getContext('2d')!
+  p.rows.forEach((row, y) => [...row].forEach((ch, x) => ch !== '.' && dot(ctx, x, y, p.colors[ch])))
+  return c
+}
+
 export function makeStall(): HTMLCanvasElement {
   const c = makeCanvas(48, 34)
   const ctx = c.getContext('2d')!

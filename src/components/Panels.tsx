@@ -2,11 +2,13 @@ import { useState } from 'react'
 import { DISCLAIMER, ECHO_LINES, FOOTER, MISC, POEM, ZONE_BLURB } from '../content/dialogue'
 import { ZONES, type GameId, type ZoneId } from '../content/ids'
 import { CHAPTERS, QUESTS, type Chapter } from '../content/chapters'
+import { dailyNews, todaysSurprise } from '../content/daily'
 import { festivalAt, upcomingFestivals } from '../content/festivals'
 import { LETTER } from '../content/letter'
 import { SCORECARD } from '../content/moments'
 import { GLOSSARY } from '../content/phrases'
 import { friendlyError } from '../data/backend'
+import { turnOnNotifications } from '../hooks/useNotifications'
 import { useSettings } from '../hooks/useSettings'
 import { useWorld } from '../hooks/useWorld'
 import { PetPortrait } from './Passport'
@@ -381,6 +383,7 @@ export function NoticeBoard({ onClose }: { onClose: () => void }) {
   const now = new Date()
   const today = festivalAt(now)
   const next = upcomingFestivals(now, 4)
+  const surprise = todaysSurprise(now)
   const fmt = (d: Date) => d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
   return (
     <Sheet title="Noticeboard · What’s on" onClose={onClose}>
@@ -394,6 +397,11 @@ export function NoticeBoard({ onClose }: { onClose: () => void }) {
         </div>
       ) : (
         <p className="fine">No festival today — just an ordinary, lovely day on the little street.</p>
+      )}
+      {surprise && (
+        <div className="pinned">
+          <strong>✨ New today</strong> <span>{dailyNews(surprise)}</span>
+        </div>
       )}
       <h3>Coming up</h3>
       <ul className="controls">
@@ -466,9 +474,30 @@ export function SettingsPanel({
   const { backend, user, sync, role, me, updateMe } = useWorld()
   const [busy, setBusy] = useState(false)
   const [romanceBusy, setRomanceBusy] = useState(false)
+  const [notifyBusy, setNotifyBusy] = useState(false)
+  const other = role === 'ut' ? 'Satyam' : 'Út'
   return (
     <Sheet title="Settings" onClose={onClose}>
       <p className="disclaimer">{DISCLAIMER}</p>
+      <div className="pinned">
+        <strong>🔔 Notifications</strong>
+        <span>Hear about everything {other} does here: postcards, lanterns, replies, reactions, moments, stories, games, the café and walking together.</span>
+        <button
+          className={`btn ${settings.notify ? '' : 'btn-primary'}`}
+          disabled={notifyBusy}
+          onClick={async () => {
+            if (settings.notify) return setSettings({ notify: false })
+            setNotifyBusy(true)
+            const problem = await turnOnNotifications()
+            setNotifyBusy(false)
+            if (problem) toast(problem, 'error')
+            else setSettings({ notify: true })
+          }}
+        >
+          {settings.notify ? 'Turn off notifications' : 'Turn on notifications'}
+        </button>
+        <span className="fine">They arrive while the game is open or resting in the background. If it was closed, you’ll hear what’s new when you open it.</span>
+      </div>
       <label className="toggle">
         <input type="checkbox" checked={settings.sound} onChange={(e) => setSettings({ sound: e.target.checked })} /> Sound effects (tiny original blips, with captions)
       </label>

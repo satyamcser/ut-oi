@@ -13,10 +13,12 @@ export interface Settings {
   quality: 'auto' | 'light' | 'pretty'
   /** Gentle background sound, off by default. */
   ambient: 'off' | 'music' | 'rain'
+  /** Tell me on this device when the other person does something. */
+  notify: boolean
 }
 
 const KEY = 'ut-oi.settings.v1'
-const DEFAULTS: Settings = { sound: false, motion: 'system', view: '2d', camera: 'behind', quality: 'auto', ambient: 'off' }
+const DEFAULTS: Settings = { sound: false, motion: 'system', view: '2d', camera: 'behind', quality: 'auto', ambient: 'off', notify: false }
 
 function load(): Settings {
   try {
@@ -28,6 +30,7 @@ function load(): Settings {
       camera: s.camera === 'top' || s.camera === 'eyes' ? s.camera : 'behind',
       quality: s.quality === 'light' || s.quality === 'pretty' ? s.quality : 'auto',
       ambient: s.ambient === 'music' || s.ambient === 'rain' ? s.ambient : 'off',
+      notify: s.notify === true && 'Notification' in window && Notification.permission === 'granted',
     }
   } catch {
     return { ...DEFAULTS }

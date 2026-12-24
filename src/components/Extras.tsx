@@ -2,6 +2,7 @@
 // corner, and the photo booth frame. Nothing new is stored: a lantern is a
 // postcard, Simba's tricks and photos stay on the device.
 import { useState } from 'react'
+import { dailyFrom, todaysSurprise } from '../content/daily'
 import { SIMBA_LINES } from '../content/dialogue'
 import { friendlyError } from '../data/backend'
 import { useSettings } from '../hooks/useSettings'
@@ -67,7 +68,10 @@ const TRICKS: { id: SimbaTrick; label: string; reply: string }[] = [
 ]
 
 export function SimbaCorner({ onClose, onTrick }: { onClose: () => void; onTrick: (t: SimbaTrick, reply: string) => void }) {
-  const [line] = useState(() => SIMBA_LINES[Math.floor(Math.random() * SIMBA_LINES.length)])
+  const [line] = useState(() => {
+    if (todaysSurprise()?.from === 'simba') return dailyFrom('simba')[0].lines
+    return SIMBA_LINES[Math.floor(Math.random() * SIMBA_LINES.length)]
+  })
   const treats = (() => {
     try {
       return Number(localStorage.getItem(TREATS_KEY)) || 0
