@@ -12,11 +12,12 @@ import { T } from '../game/art/pixels'
 import { bus, typingInForm } from '../game/bus'
 import { buildHanoiMap, type HanoiMap, type SpotDef } from '../game/map/hanoiMap'
 import { facingOf, findPath, type Pt } from '../game/systems/movement'
-import { Cat, disposeFigureMaterials, Husky, Person } from './figures'
+import { Cat, Husky, Person } from './figures'
+import { disposeTints } from './models'
 import { rainyDay, skyAt } from './sky'
 import { createPaw3d, type Paw3D } from './pawprints3d'
 import { textSprite } from './util'
-import { festivalAt, type FestivalId } from '../content/festivals'
+import { festivalAt, isChristmas, type FestivalId } from '../content/festivals'
 import { addFestival, type FestivalDecor } from './festival3d'
 
 export interface Game3DData {
@@ -112,6 +113,7 @@ export function createGame3d(host: HTMLElement, data: Game3DData): Game3D {
   floor.receiveShadow = true
   const m4 = new THREE.Matrix4()
   const col = new THREE.Color()
+  const xmas = isChristmas() // snow on the lawns, roofs and trees
   const floorColor = (id: number): string => {
     switch (id) {
       case T.ROAD:
@@ -129,6 +131,7 @@ export function createGame3d(host: HTMLElement, data: Game3DData): Game3D {
       case T.GRASS_FLOWER:
       case T.TREE:
       case T.FENCE:
+        if (xmas) return Math.random() < 0.25 ? '#F0F5FB' : '#F8FBFF'
         return (id === T.GRASS || id === T.GRASS_FLOWER) && Math.random() < 0.25 ? '#7FA382' : C.grass
       default:
         return C.pave
@@ -161,7 +164,10 @@ export function createGame3d(host: HTMLElement, data: Game3DData): Game3D {
 
   // ---- everything solid: one instanced unit box (base at y = 0), scaled per piece
   const boxes: { x: number; y: number; z: number; w: number; h: number; d: number; c: string }[] = []
-  const box = (x: number, z: number, w: number, h: number, d: number, c: string, y = 0) => boxes.push({ x, y, z, w, h, d, c })
+  const box = (x: number, z: number, w: number, h: number, d: number, c: string, y = 0) => {
+    boxes.push({ x, y, z, w, h, d, c })
+    if (xmas && (c === C.roof || c === C.roofBack)) boxes.push({ x, y: y + h, z, w: w + 0.02, h: 0.09, d: d + 0.02, c: '#F2F6FA' })
+  }
   const glows: { x: number; y: number; z: number; s: number; c: string }[] = []
   const windows: { x: number; z: number; w: number; h: number; y: number; c: string }[] = []
   const trees: { x: number; z: number; s: number }[] = []
@@ -371,7 +377,7 @@ export function createGame3d(host: HTMLElement, data: Game3DData): Game3D {
   hanging.forEach((p, i) => {
     m4.compose(v.set(p.x, 2.55, p.y + 0.2), q, s3.set(0.17, 0.21, 0.17))
     bulbs.setMatrixAt(glows.length + i, m4)
-    bulbs.setColorAt(glows.length + i, col.set(i % 3 === 0 ? '#F2A08F' : '#FFD27A'))
+    bulbs.setColorAt(glows.length + i, col.set(xmas ? ['#FF7A6E', '#FFD27A', '#8FE0A8', '#8EC9FF'][i % 4] : i % 3 === 0 ? '#F2A08F' : '#FFD27A'))
   })
   scene.add(bulbs)
   // lantern strings
@@ -402,6 +408,17 @@ export function createGame3d(host: HTMLElement, data: Game3DData): Game3D {
   trunks.castShadow = canopies.castShadow = true
   canopies.receiveShadow = true
   scene.add(trunks, canopies)
+  if (xmas) {
+    const caps = new THREE.InstancedMesh(canopyGeo, track(new THREE.MeshStandardMaterial({ color: '#F2F6FA', roughness: 0.9, flatShading: true })), trees.length)
+    trees.forEach((t, i) => {
+      const r = t.s < 0.6 ? 0.32 : 0.62 * t.s
+      const y = t.s < 0.6 ? 0.62 : 1.35 * t.s
+      m4.compose(v.set(t.x, y + r * 0.42, t.z), q.setFromEuler(new THREE.Euler(0, (i * 1.3) % Math.PI, 0)), s3.set(r * 0.84, r * 0.68, r * 0.84))
+      caps.setMatrixAt(i, m4)
+    })
+    q.identity()
+    scene.add(caps)
+  }
 
   // signs
   for (const l of map.labels) {
@@ -481,7 +498,7 @@ export function createGame3d(host: HTMLElement, data: Game3DData): Game3D {
   const starMat = track(new THREE.PointsMaterial({ color: '#FFF8E8', size: 0.12, transparent: true, opacity: 0, fog: false }))
   scene.add(new THREE.Points(starGeo, starMat))
 
-  let raining = rainyDay(new Date())
+  let raining = rainyDay(new Date()) && !xmas // it snows instead
   const DROPS = 700
   const rainGeo = track(new THREE.BufferGeometry())
   const rainPos = new Float32Array(DROPS * 6)
@@ -514,6 +531,12 @@ export function createGame3d(host: HTMLElement, data: Game3DData): Game3D {
     hemi.intensity = k.hemi * (raining ? 0.85 : 1)
     sun.color.set(k.sun)
     sun.intensity = k.sunI * (raining ? 0.45 : 1)
+    if (xmas) {
+      // crisp winter light, so the snow stays white
+      sun.color.lerp(new THREE.Color('#FFFFFF'), 0.6)
+      hemi.color.lerp(new THREE.Color('#E2EEFF'), 0.7)
+      hemi.intensity *= 1.25
+    }
     haloMat.opacity = 0.12 + k.night * 0.75
     starMat.opacity = raining ? 0 : k.night * 0.9
     rain.visible = raining && !reduced
@@ -531,6 +554,7 @@ export function createGame3d(host: HTMLElement, data: Game3DData): Game3D {
     festival?.dispose()
     festival = null
     festivalId = id
+    map.walk[24][24] = map.walk[24][26] = id !== 'christmas' // the tree and the snowman stand here
     if (id) festival = addFestival(scene, id, quality === 'light')
   }
   setFestival(festivalAt(new Date())?.id ?? null)
@@ -1236,7 +1260,7 @@ export function createGame3d(host: HTMLElement, data: Game3DData): Game3D {
         }
       })
       disposables.forEach((d) => d.dispose())
-      disposeFigureMaterials()
+      disposeTints()
       festival?.dispose()
       renderer.dispose()
       renderer.domElement.remove()

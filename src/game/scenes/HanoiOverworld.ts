@@ -1,4 +1,5 @@
 import Phaser from 'phaser'
+import { isChristmas } from '../../content/festivals'
 import type { PieceId, Role, ZoneId } from '../../content/ids'
 import type { AvatarConfig } from '../../models/types'
 import { BLOCKING, T } from '../art/pixels'
@@ -27,6 +28,7 @@ interface LiveSpot {
 }
 
 const REACH = 22
+const XMAS_TREE = { x: 24, y: 24 }
 
 /** The walkable Hanoi street with five zones and lots of small discoveries. */
 export class HanoiOverworld extends Phaser.Scene {
@@ -53,6 +55,7 @@ export class HanoiOverworld extends Phaser.Scene {
   private live = false
   private lastEmoteAt = 0
   private lastPos = { x: 0, y: 0, dir: -1, at: 0 }
+  private snow: Phaser.GameObjects.Rectangle[] = []
 
   constructor() {
     super('overworld')
@@ -119,6 +122,8 @@ export class HanoiOverworld extends Phaser.Scene {
     // a soft evening wash over the river district for depth
     const W0 = m.tiles[0].length * 16
     this.add.rectangle(W0 / 2, 33.5 * 16 + 8, W0, 4 * 16, 0xf6d49a, 0.12).setDepth(6).setBlendMode(Phaser.BlendModes.ADD)
+
+    if (isChristmas()) this.addChristmas()
 
     // Spots
     this.spots = m.spots.map((s) => ({ ...s, x: s.tx * 16 + 8, y: s.ty * 16 + 8 }))
@@ -260,6 +265,7 @@ export class HanoiOverworld extends Phaser.Scene {
     }
     this.simba.setDepth(this.simba.y)
     if (this.other) this.other.setDepth(this.other.y)
+    this.updateSnow(dt)
     // share my position (the React side decides whether it's actually sent)
     if (this.time.now - this.lastPos.at > 300) {
       const x = Math.round(p.x)
@@ -273,6 +279,50 @@ export class HanoiOverworld extends Phaser.Scene {
       if (!sp.active) continue
       sh.setPosition(sp.x, sp.y - 1).setVisible(sp.visible)
     }
+  }
+
+  /** Christmas: a tree in the park (same spot as in 3D), lights along the lantern string, falling snow. */
+  private addChristmas() {
+    const { x, y } = XMAS_TREE
+    this.map.walk[y][x] = false
+    this.layer.getTileAt(x, y).setCollision(true)
+    const px = x * 16 + 8
+    const py = y * 16 + 14
+    const tree = this.add.sprite(px, py, 'xmastree', 0).setOrigin(0.5, 1).setDepth(py)
+    const glow = this.add.image(px, py - 18, 'glow').setScale(2.6).setDepth(6).setAlpha(0.35)
+
+    const string = this.map.hangingLanterns
+    const bulbs: Phaser.GameObjects.Rectangle[] = []
+    const colors = [0xda887c, 0xffd27a, 0x9cc7d6, 0x9cd9a0]
+    for (let i = 1; i < string.length; i++)
+      for (const k of [0.25, 0.5, 0.75])
+        bulbs.push(this.add.rectangle((string[i - 1].x + (string[i].x - string[i - 1].x) * k) * 16, string[i].y * 16 - 2, 2, 2, colors[bulbs.length % 4]).setDepth(4060))
+
+    if (this.reduced) return
+    this.tweens.add({ targets: glow, alpha: 0.7, duration: 1500, yoyo: true, repeat: -1 })
+    let on = 0
+    this.time.addEvent({
+      delay: 700,
+      loop: true,
+      callback: () => {
+        on = 1 - on
+        tree.setFrame(on)
+        bulbs.forEach((b, i) => b.setAlpha(i % 2 === on ? 1 : 0.45))
+      },
+    })
+    for (let i = 0; i < 90; i++) this.snow.push(this.add.rectangle(Math.random() * 400, Math.random() * 400, i % 4 ? 1 : 2, i % 4 ? 1 : 2, 0xffffff, 0.9).setDepth(6800))
+  }
+
+  /** Flakes wrap around the camera's view, so it snows wherever you walk. */
+  private updateSnow(dt: number) {
+    const v = this.cameras.main.worldView
+    if (!v.width) return
+    this.snow.forEach((f, i) => {
+      f.y += (dt / 1000) * (14 + (i % 5) * 4)
+      f.x += Math.sin(this.time.now / 900 + i) * 0.12
+      f.x = Phaser.Math.Wrap(f.x, v.x - 4, v.right + 4)
+      f.y = Phaser.Math.Wrap(f.y, v.y - 4, v.bottom + 4)
+    })
   }
 
   /** Soft ground shadow: a little depth under everything that walks. */

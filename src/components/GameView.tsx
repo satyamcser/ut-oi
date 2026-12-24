@@ -241,7 +241,8 @@ export function GameView() {
       }
       if (view === '3d') {
         try {
-          const mod3 = await import('../game3d/createGame3d')
+          const [mod3, { loadModels }] = await Promise.all([import('../game3d/createGame3d'), import('../game3d/models')])
+          await loadModels()
           if (cancelled || !host.current) return
           created3d = mod3.createGame3d(host.current, data)
           game.current = { kind: '3d', h: created3d }

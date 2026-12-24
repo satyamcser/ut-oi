@@ -103,6 +103,9 @@ export function festivalAt(date: Date): Festival | null {
   return FESTIVALS[active[0].id]
 }
 
+/** Is the street dressed up for Christmas right now? */
+export const isChristmas = () => festivalAt(new Date())?.id === 'christmas'
+
 /** The next few festival days after `date` (for the noticeboard). */
 export function upcomingFestivals(date: Date, count = 4): { festival: Festival; date: Date }[] {
   const n = dayNumber(date)

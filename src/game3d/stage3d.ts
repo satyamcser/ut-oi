@@ -338,7 +338,7 @@ export function createStage3d(host: HTMLElement, opts: { scene: SceneId; avatars
         break
       }
       case 'kiss': {
-        const x = meet(0.85, 0.25, 1.6)
+        const x = meet(0.85, v === 'forehead' ? 0.42 : 0.45, 1.6)
         S.place(-x, 0)
         U.place(x, 0)
         faceEach(S, U)

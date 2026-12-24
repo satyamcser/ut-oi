@@ -456,8 +456,8 @@ function Stage3DCanvas({
   useEffect(() => {
     let alive = true
     let ro: ResizeObserver | null = null
-    void import('../game3d/stage3d')
-      .then((m) => {
+    void Promise.all([import('../game3d/stage3d'), import('../game3d/models').then((m) => m.loadModels())])
+      .then(([m]) => {
         if (!alive || !host.current) return
         const h = m.createStage3d(host.current, { scene, avatars, reduced, light })
         inst.current = h

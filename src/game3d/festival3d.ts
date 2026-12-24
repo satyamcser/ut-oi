@@ -2,6 +2,7 @@
 // content/festivals.ts). Cosmetic only — nothing is saved.
 import * as THREE from 'three'
 import type { FestivalId } from '../content/festivals'
+import { addPart } from './models'
 import { textSprite } from './util'
 
 export interface FestivalDecor {
@@ -131,33 +132,22 @@ export function addFestival(scene: THREE.Scene, id: FestivalId, light: boolean):
     }
     case 'christmas': {
       snowfall(light ? 250 : 600)
-      // a little tree in the park
-      const x = 24.5
-      const z = 24.5
-      box(x, 0, z, 0.16, 0.4, 0.16, std('#5D4235'))
-      const cone = g(new THREE.ConeGeometry(1, 1, 7))
-      ;[[0.75, 0.9, 0.55], [0.58, 0.8, 1.05], [0.4, 0.7, 1.5]].forEach(([r, h, y]) => {
-        const c = new THREE.Mesh(cone, std('#3E6B4A'))
-        c.scale.set(r, h, r)
-        c.position.set(x, y, z)
-        c.castShadow = true
-        root.add(c)
-      })
-      const bulbs: THREE.Mesh[] = []
-      for (let i = 0; i < 10; i++) {
-        const a = i * 2.4
-        const y = 0.5 + (i / 10) * 1.3
-        const r = 0.7 - (i / 10) * 0.5
-        const b = new THREE.Mesh(ico, glow(['#DA887C', '#FFD27A', '#B7A9CC'][i % 3]))
-        b.scale.setScalar(0.06)
-        b.position.set(x + Math.cos(a) * r, y, z + Math.sin(a) * r)
-        root.add(b)
-        bulbs.push(b)
-      }
-      const top = new THREE.Mesh(g(new THREE.OctahedronGeometry(0.16, 0)), glow('#FFE08A'))
-      top.position.set(x, 2.05, z)
-      root.add(top)
-      updaters.push(() => bulbs.forEach((b, i) => b.scale.setScalar(0.05 + (Math.sin(clock * 3 + i) + 1) * 0.015)))
+      // the tree and its presents in the park, and a snowman who has gone local
+      const scenery = new THREE.Group()
+      scenery.position.set(24.5, 0, 24.4)
+      scenery.scale.setScalar(0.85)
+      addPart(scenery, 'xmas_tree')
+      addPart(scenery, 'xmas_presents')
+      const lights = addPart(scenery, 'xmas_lights')
+      root.add(scenery)
+      const warm = new THREE.PointLight('#FFC98A', 0, 11)
+      warm.position.set(24.5, 3.4, 26.2)
+      if (!light) root.add(warm)
+      updaters.push((_, __, night) => (warm.intensity = night * 26))
+      const snowman = addPart(root, 'xmas_snowman')
+      snowman.position.set(26.5, 0, 24.5)
+      snowman.rotation.y = -0.25
+      updaters.push(() => lights.children.forEach((l, i) => (((l as THREE.Mesh).material as THREE.MeshStandardMaterial).emissiveIntensity = 0.75 + Math.sin(clock * 2.6 + i * 2.1) * 0.6)))
       break
     }
     case 'newyear': {

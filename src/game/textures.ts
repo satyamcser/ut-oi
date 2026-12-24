@@ -17,6 +17,7 @@ import {
   makeSimbaSheet,
   makeSparkle,
   makeToy,
+  makeXmasTree,
   PAL,
 } from './art/pixels'
 
@@ -43,6 +44,7 @@ export function ensureBaseTextures(scene: Phaser.Scene) {
   scene.textures.addCanvas('plane', makePlane())
   scene.textures.addCanvas('glow', makeGlow())
   scene.textures.addCanvas('hlantern', makeHangingLantern())
+  addSheet(scene, 'xmastree', makeXmasTree(), 30, 38)
 }
 
 /** (Re)builds a character sheet and its walk animations. */

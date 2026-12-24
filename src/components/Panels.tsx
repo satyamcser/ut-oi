@@ -390,7 +390,7 @@ export function NoticeBoard({ onClose }: { onClose: () => void }) {
             🎉 Today: {today.name} <span lang="vi">· {today.vi}</span>
           </strong>
           <span>{today.greeting}</span>
-          <span className="fine">In the 3D view: {today.decor.toLowerCase()}.</span>
+          <span className="fine">{today.id === 'christmas' ? 'On the street' : 'In the 3D view'}: {today.decor.toLowerCase()}.</span>
         </div>
       ) : (
         <p className="fine">No festival today — just an ordinary, lovely day on the little street.</p>

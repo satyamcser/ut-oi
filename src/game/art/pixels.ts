@@ -1,6 +1,7 @@
 // Original pixel art, drawn programmatically onto canvases (no image files,
 // no borrowed assets). Everything is authored at 1 px = 1 pixel and scaled up
 // with nearest-neighbour filtering.
+import { isChristmas } from '../../content/festivals'
 import type { Role } from '../../content/ids'
 import type { AvatarConfig } from '../../models/types'
 
@@ -38,6 +39,8 @@ export const PAL = {
   leafDark: '#557543',
   straw: '#E8D29A',
   strawDark: '#C9B074',
+  snow: '#F7FAFF',
+  santa: '#D5394A',
 }
 
 export const SKINS = ['#F6D9C4', '#E6B793', '#C68B63', '#8C5B3D']
@@ -124,6 +127,19 @@ function speckle(ctx: Ctx, ox: number, oy: number, color: string, seed: number, 
     const y = s % 16
     dot(ctx, ox + x, oy + y, color)
   }
+}
+
+/** Swaps exact colours inside one tile. */
+function recolor(ctx: Ctx, ox: number, swaps: Record<string, string>) {
+  const rgb = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16))
+  const pairs = Object.entries(swaps).map(([from, to]) => [rgb(from), rgb(to)])
+  const img = ctx.getImageData(ox, 0, TILE, TILE)
+  const d = img.data
+  for (let i = 0; i < d.length; i += 4) {
+    const hit = pairs.find(([f]) => f[0] === d[i] && f[1] === d[i + 1] && f[2] === d[i + 2])
+    if (hit) d.set(hit[1], i)
+  }
+  ctx.putImageData(img, ox, 0)
 }
 
 function wall(ctx: Ctx, o: number, base: string, dark: string) {
@@ -402,14 +418,33 @@ export function drawTileset(): HTMLCanvasElement {
   rect(ctx, o + 4, 2, 8, 2, PAL.coralDark)
   rect(ctx, o + 5, 6, 6, 1, PAL.ink)
   rect(ctx, o + 7, 13, 2, 3, PAL.ink)
+  // Christmas: snow on the lawns, roofs and eaves
+  if (isChristmas()) {
+    for (const id of [T.GRASS, T.GRASS_FLOWER, T.FENCE, T.BENCH, T.TREE]) recolor(ctx, at(id), { [PAL.jasmine]: '#DCE5EC', [PAL.jasmineLight]: PAL.snow, [PAL.jasmineDark]: '#C6D3DD' })
+    for (const [x, y, w] of [[1, 0, 6], [10, 0, 3], [7, 4, 7], [0, 8, 5], [9, 9, 4], [4, 12, 8]]) rect(ctx, at(T.ROOF) + x, y, w, 2, PAL.snow)
+    rect(ctx, at(T.EAVE), 7, 16, 2, PAL.snow)
+    for (const x of [2, 7, 12]) rect(ctx, at(T.EAVE) + x, 9, 2, 1 + (x % 2), PAL.snow)
+  }
   return c
 }
 
 // ------------------------------------------------------------------ avatars
 
-export const OUTFIT: Record<Role, { top: string; topDark: string; bottom: string; aodai: string; aodaiDark: string }> = {
-  satyam: { top: PAL.eveningLight, topDark: PAL.evening, bottom: '#3A3442', aodai: PAL.amber, aodaiDark: PAL.amberDark },
-  ut: { top: PAL.coral, topDark: PAL.coralDark, bottom: PAL.coffee, aodai: PAL.lavender, aodaiDark: PAL.lavenderDark },
+// Satyam: grey zip hoodie and scarf. Út: blue striped dress, or an ivory áo dài with red trousers.
+export const OUTFIT: Record<Role, { top: string; topDark: string; bottom: string; aodai: string; aodaiDark: string; aodaiLegs: string }> = {
+  satyam: { top: '#BCC1CB', topDark: '#979DAB', bottom: '#3A3442', aodai: PAL.amber, aodaiDark: PAL.amberDark, aodaiLegs: '#F4EFE6' },
+  ut: { top: '#7FA3DB', topDark: '#6488C2', bottom: PAL.coffee, aodai: '#FBF5E8', aodaiDark: '#DCCDB0', aodaiLegs: '#D42A48' },
+}
+/** Small details shared by the pixel and 3D characters. */
+export const LOOK = {
+  mark: '#F2B32E', // the yellow line from Satyam's forehead to his nose
+  scarf: '#6C7282',
+  scarfDark: '#555A69',
+  lips: '#DE7C7F',
+  flower: '#FFD23F',
+  flowerHeart: '#F0932B',
+  lotus: '#EAF3DC',
+  lotusStem: '#7FA650',
 }
 
 /** dir: 0 down, 1 up, 2 side (faces right; flip for left). frame: 0 stand, 1/2 steps. */
@@ -423,14 +458,17 @@ export function drawAvatar(ctx: Ctx, ox: number, oy: number, dir: 0 | 1 | 2, fra
   const side = dir === 2
   const hx = side ? 5 : 4
   const hw = side ? 7 : 8
+  const dress = role === 'ut' && !aodai
+  const hoodie = role === 'satyam' && !aodai
+  const slick = role === 'satyam' && cfg.hair === 0 // short hair combed straight back
 
   // long hair behind the body
-  if (cfg.hair === 1 && !side) r(3, 5, 10, 9, hair)
-  if (cfg.hair === 1 && side) r(4, 5, 4, 9, hair)
+  if (cfg.hair === 1 && !side) r(3, 5, 10, 11, hair)
+  if (cfg.hair === 1 && side) r(4, 5, 4, 11, hair)
 
   // legs & shoes (walk cycle)
   const lift = (leg: 0 | 1) => (frame === 1 && leg === 0) || (frame === 2 && leg === 1)
-  const legColor = aodai ? '#F4EFE6' : o.bottom
+  const legColor = aodai ? o.aodaiLegs : dress ? skin : o.bottom
   if (side) {
     const a = frame === 1 ? 5 : frame === 2 ? 8 : 6
     const b = frame === 1 ? 8 : frame === 2 ? 5 : 8
@@ -456,15 +494,23 @@ export function drawAvatar(ctx: Ctx, ox: number, oy: number, dir: 0 | 1 | 2, fra
       r(7, 11, 2, 2, o.aodaiDark) // mandarin collar
       r(8, 13, 1, 4, o.aodaiDark)
     }
+  } else if (dress) {
+    r(bx, 11, bw, 1, skin)
+    r(side ? 8 : 5, 11, 1, 1, o.topDark) // straps
+    if (!side) r(10, 11, 1, 1, o.topDark)
+    r(bx, 12, bw, 8, o.top)
+    for (let y = 13; y < 20; y += 2) r(bx, y, bw, 1, PAL.white) // stripes
   } else {
     r(bx, 11, bw, 7, o.top)
     r(bx, 17, bw, 1, o.topDark)
-    if (dir === 0) r(7, 11, 2, 1, PAL.parchment)
+    if (dir === 0) {
+      r(7, 12, 1, 6, o.topDark) // zip
+    } else if (dir === 1) r(5, 12, 6, 2, o.topDark) // hood, down
   }
   // arms
-  const armColor = aodai ? o.aodai : o.top
+  const armColor = aodai ? o.aodai : dress ? skin : o.top
+  const swing = frame === 1 ? 1 : frame === 2 ? -1 : 0
   if (side) {
-    const swing = frame === 1 ? 1 : frame === 2 ? -1 : 0
     r(7 + swing, 12, 2, 5, armColor)
     r(7 + swing, 17, 2, 1, skin)
   } else {
@@ -482,38 +528,57 @@ export function drawAvatar(ctx: Ctx, ox: number, oy: number, dir: 0 | 1 | 2, fra
   if (dir === 0) {
     r(6, 7, 1, 2, PAL.ink)
     r(9, 7, 1, 2, PAL.ink)
-    r(5, 9, 1, 1, '#E7A092')
-    r(10, 9, 1, 1, '#E7A092')
+    if (role === 'ut') {
+      r(5, 9, 1, 1, '#F0BBAE')
+      r(10, 9, 1, 1, '#F0BBAE')
+      r(7, 9, 2, 1, LOOK.lips)
+    } else {
+      r(5, 5, 2, 1, hair + 'B0') // brows
+      r(9, 5, 2, 1, hair + 'B0')
+      r(6, 9, 4, 1, hair + '48') // stubble
+      r(7, 4, 2, 4, LOOK.mark)
+    }
   } else if (side) {
     r(10, 7, 1, 2, PAL.ink)
-    r(11, 9, 1, 1, '#E7A092')
+    if (role === 'ut') r(11, 9, 1, 1, LOOK.lips)
+    else {
+      r(9, 5, 2, 1, hair + 'B0')
+      r(9, 9, 3, 1, hair + '48')
+      r(11, 4, 1, 5, LOOK.mark)
+    }
+  }
+  if (hoodie) {
+    r(hx, 10, side ? 6 : 8, 2, LOOK.scarf)
+    r(hx, 11, side ? 6 : 8, 1, LOOK.scarfDark)
+    if (dir === 0) r(9, 12, 2, 3, LOOK.scarf) // the loose end
   }
 
   // hair on top
-  const top = () => r(hx, 2, hw, 3, hair)
+  const top = () => r(hx, 2, hw, slick ? 2 : 3, hair)
   if (dir === 1) {
     // back of the head
     r(hx, 2, hw, 8, hair)
-    if (cfg.hair === 1) r(hx - 1, 5, hw + 2, 9, hair)
+    if (cfg.hair === 1) r(hx - 1, 5, hw + 2, 11, hair)
     if (cfg.hair === 2) r(hx - 1, 5, hw + 2, 5, hair)
     if (cfg.hair === 3) r(6, 0, 4, 2, hair)
   } else if (side) {
     top()
-    r(5, 5, 3, 4, hair) // back of head
-    if (cfg.hair === 1) r(4, 5, 3, 9, hair)
+    r(5, 4, 3, 5, hair) // back of head
+    if (cfg.hair === 1) r(4, 5, 3, 11, hair)
     if (cfg.hair === 2) r(4, 5, 4, 5, hair)
     if (cfg.hair === 3) r(4, 1, 3, 3, hair)
-    r(9, 5, 2, 1, hair) // fringe
+    if (!slick) r(9, 5, 2, 1, hair) // fringe
   } else {
     top()
     if (cfg.hair === 0) {
-      r(4, 5, 1, 2, hair)
-      r(11, 5, 1, 2, hair)
-      r(5, 5, 3, 1, hair)
+      r(4, 4, 1, slick ? 4 : 3, hair)
+      r(11, 4, 1, slick ? 4 : 3, hair)
+      if (!slick) r(5, 5, 3, 1, hair)
     } else if (cfg.hair === 1) {
-      r(3, 4, 2, 9, hair)
-      r(11, 4, 2, 9, hair)
-      r(5, 5, 6, 1, hair)
+      r(3, 4, 2, 11, hair)
+      r(11, 4, 2, 11, hair)
+      r(5, 5, 4, 1, hair) // a soft fringe with a little gap
+      r(10, 5, 1, 1, hair)
     } else if (cfg.hair === 2) {
       r(3, 4, 2, 6, hair)
       r(11, 4, 2, 6, hair)
@@ -524,6 +589,24 @@ export function drawAvatar(ctx: Ctx, ox: number, oy: number, dir: 0 | 1 | 2, fra
       r(11, 5, 1, 1, hair)
       r(5, 5, 2, 1, hair)
     }
+  }
+
+  // a lotus to go with Út's áo dài
+  if (aodai && role === 'ut') {
+    const lx = side ? 10 + swing : dir === 1 ? 2 : 13
+    const ly = side ? 11 : 8
+    r(lx, ly + 3, 1, 8, LOOK.lotusStem)
+    r(lx, ly, 1, 3, LOOK.lotus)
+    r(lx - 1, ly + 1, 3, 1, LOOK.lotus)
+  }
+
+  if (isChristmas() && cfg.accessory !== 1) {
+    // Santa hat
+    r(7, 0, 5, 1, PAL.santa) // folds over to one side
+    r(5, 1, 8, 1, PAL.santa)
+    r(4, 2, 8, 1, PAL.santa)
+    r(3, 3, 10, 1, PAL.white)
+    r(13, 1, 2, 2, PAL.white) // pompom
   }
 
   // accessories
@@ -540,12 +623,13 @@ export function drawAvatar(ctx: Ctx, ox: number, oy: number, dir: 0 | 1 | 2, fra
     dot(ctx, ox + px + 1, oy + 13, PAL.parchment)
     dot(ctx, ox + px - 1, oy + 13, PAL.parchment)
   } else if (cfg.accessory === 3) {
-    const fx = side ? 6 : 11
-    dot(ctx, ox + fx, oy + 3, '#F28CA5')
-    dot(ctx, ox + fx + 1, oy + 4, '#F28CA5')
-    dot(ctx, ox + fx - 1, oy + 4, '#F28CA5')
-    dot(ctx, ox + fx, oy + 5, '#F28CA5')
-    dot(ctx, ox + fx, oy + 4, PAL.amber)
+    // a yellow flower over the right ear
+    const fx = side ? 6 : dir === 1 ? 12 : 3
+    dot(ctx, ox + fx, oy + 5, LOOK.flower)
+    dot(ctx, ox + fx + 1, oy + 6, LOOK.flower)
+    dot(ctx, ox + fx - 1, oy + 6, LOOK.flower)
+    dot(ctx, ox + fx, oy + 7, LOOK.flower)
+    dot(ctx, ox + fx, oy + 6, LOOK.flowerHeart)
   }
 }
 
@@ -703,6 +787,35 @@ export function makePlane(): HTMLCanvasElement {
   rect(ctx, 2, 1, 6, 1, PAL.white)
   rect(ctx, 4, 3, 4, 2, '#E4DCEB')
   rect(ctx, 8, 2, 2, 1, '#E4DCEB')
+  return c
+}
+
+/** Christmas tree with presents. Two frames: the lights swap colours. 30×38 each. */
+export function makeXmasTree(): HTMLCanvasElement {
+  const c = makeCanvas(60, 38)
+  const ctx = c.getContext('2d')!
+  const lights = [PAL.coral, '#FFD27A', '#9CC7D6']
+  for (let f = 0; f < 2; f++) {
+    const o = f * 30
+    rect(ctx, o + 13, 31, 4, 6, PAL.coffee)
+    // three tiers, each a little pyramid with snow on its edge
+    for (const [top, h, half] of [[19, 13, 12], [11, 11, 9], [4, 9, 6]]) {
+      for (let y = 0; y < h; y++) {
+        const w = Math.max(1, Math.round((half * (y + 1)) / h))
+        rect(ctx, o + 15 - w, top + y, w * 2, 1, y > h - 3 ? '#2F5A3E' : '#3E6B4A')
+      }
+      rect(ctx, o + 15 - half, top + h - 1, 3, 1, PAL.snow)
+      rect(ctx, o + 12 + half, top + h - 1, 3, 1, PAL.snow)
+    }
+    ;[[14, 9], [17, 11], [11, 16], [16, 18], [20, 20], [8, 27], [13, 25], [18, 28], [22, 29]].forEach(([x, y], i) => rect(ctx, o + x, y, 2, 2, lights[(i + f) % 3]))
+    rect(ctx, o + 14, 0, 2, 5, '#FFE08A') // star
+    rect(ctx, o + 12, 2, 6, 1, '#FFE08A')
+    // presents
+    rect(ctx, o + 3, 31, 7, 6, PAL.santa)
+    rect(ctx, o + 6, 31, 1, 6, '#FFE08A')
+    rect(ctx, o + 20, 32, 8, 5, PAL.lavender)
+    rect(ctx, o + 23, 32, 1, 5, PAL.white)
+  }
   return c
 }
 
