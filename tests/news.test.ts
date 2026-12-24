@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { newsLine, partnerNews, type NewsSource } from '../src/utils/news'
 
-const empty: NewsSource = { postcards: [], replies: [], moments: [], langs: [], friendly: [], stories: [], scores: [], cafe: null }
+const empty: NewsSource = { postcards: [], replies: [], moments: [], langs: [], friendly: [], stories: [], scores: [], cafe: null, daily: [], unseen: [] }
 const now = Date.now()
 const card = (id: string, authorUid: string, text = 'secret words', reactions = {}) =>
   ({ id, authorUid, kind: 'postcard', backgroundId: 'cafe', text, stickerIds: [], reactions, createdAt: now, updatedAt: now, pending: false }) as unknown as NewsSource['postcards'][number]

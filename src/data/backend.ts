@@ -3,6 +3,10 @@ import type { StoryMode } from '../content/moments'
 import type {
   AuthUser,
   ChallengeInput,
+  ChatMessage,
+  ChatState,
+  CoupleDates,
+  DailyAnswer,
   FriendlyChallenge,
   LanguageChallenge,
   CafeBoard,
@@ -12,14 +16,17 @@ import type {
   Presence,
   Story,
   MomentInput,
+  MessageInput,
   PlayerDoc,
   PlayerPatch,
   Postcard,
   PostcardInput,
+  PushSub,
   Reply,
   ScoreDoc,
   ScoreResult,
   SharedWorld,
+  SimbaTurn,
   SyncState,
 } from '../models/types'
 
@@ -34,6 +41,10 @@ export interface WatchHandlers {
   replies(list: Reply[]): void
   stories(list: Story[]): void
   cafe(board: CafeBoard | null): void
+  daily(list: DailyAnswer[]): void
+  couple(dates: CoupleDates | null): void
+  /** The daily question and special dates need the newest rules; until then only they pause. */
+  coupleError(message: string): void
   sync(s: SyncState): void
   error(message: string): void
   /**
@@ -94,14 +105,38 @@ export interface Backend {
 
   saveCafe(uid: string, board: Omit<CafeBoard, 'updatedBy' | 'updatedAt'>): Promise<void>
 
+  answerDaily(uid: string, a: Omit<DailyAnswer, 'uid' | 'photo'>): Promise<void>
+  /** Marks today's answer as having a photo of the day too (for points). */
+  markDailyPhoto(uid: string, day: string): Promise<void>
+  saveCouple(uid: string, dates: CoupleDates): Promise<void>
+
   /** Photos are only loaded while the photo corner is open. */
-  watchPhotos(cb: (list: PhotoStory[]) => void, onError: (message: string) => void): () => void
+  watchPhotos(cb: (list: PhotoStory[]) => void, onError: (message: string) => void, count?: number): () => void
   addPhoto(uid: string, data: string, caption: string): Promise<void>
   deletePhoto(id: string): Promise<void>
 
   /** Live walking together: my own sharing state, and the other person's position while we both share. */
   watchPresence(uid: string, partnerUid: string, sharing: boolean, onMine: (p: Presence | null) => void, onPartner: (p: Presence | null) => void): () => void
   setPresence(uid: string, p: Omit<Presence, 'updatedAt'>): Promise<void>
+
+  /** The private chat: the newest messages, oldest first. */
+  watchMessages(count: number, cb: (list: ChatMessage[]) => void, onError: (message: string) => void): () => void
+  /** Resolves when it has really been sent. `quiet` skips the phone alert (they are looking at the chat). */
+  sendMessage(uid: string, input: MessageInput, media?: Blob, quiet?: boolean): Promise<void>
+  reactMessage(uid: string, id: string, emoji: string | null): Promise<void>
+  deleteMessage(m: ChatMessage): Promise<void>
+  loadMedia(m: ChatMessage): Promise<Blob>
+  /** Bytes used by photos, voice notes and videos in the chat. */
+  mediaUsed(): Promise<number>
+  watchChatState(uid: string, cb: (s: ChatState) => void): () => void
+  touchChat(uid: string, what: 'read' | 'active' | 'typing' | 'away'): Promise<void>
+
+  /** Phone alerts with the game closed; null when that isn't set up. */
+  readonly pushUrl: string | null
+  savePush(uid: string, sub: PushSub, on: boolean): Promise<void>
+
+  /** Simba's AI chat; null when it isn't set up. */
+  askSimba: ((turns: SimbaTurn[], text: string) => Promise<string>) | null
 
   /** Demo only. */
   demoSignIn?(role: Role): void

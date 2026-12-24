@@ -388,6 +388,113 @@ service cloud.firestore {
       allow delete: if isPlayer() && existing().authorUid == me();
     }
 
+    // ======================= NEW: couple update (start) =======================
+    // ---------- daily: one answer each per game day (a day starts 8:00 in Korea = 23:00 UTC) ----------
+    function isDay(v) { return v is string && v.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'); }
+    function isToday(v) {
+      return isDay(v) && timestamp.date(int(v[0:4]), int(v[5:7]), int(v[8:10])) == (request.time + duration.value(1, 'h')).date();
+    }
+    match /daily/{id} {
+      allow read: if isPlayer();
+      allow create: if isPlayer()
+        && incoming().keys().hasOnly(['uid', 'day', 'kind', 'question', 'answer', 'guess', 'correct', 'photo', 'createdAt'])
+        && incoming().keys().hasAll(['uid', 'day', 'kind', 'question', 'answer', 'guess', 'correct', 'photo', 'createdAt'])
+        && incoming().uid == me()
+        && isToday(incoming().day)
+        && id == incoming().day + '_' + me()
+        && incoming().kind in ['open', 'guess', 'quiz']
+        && textOf(incoming().question, 1, 160)
+        && textOf(incoming().answer, 1, 300)
+        && textOf(incoming().guess, 0, 60)
+        && incoming().correct is bool
+        && incoming().photo == false
+        && incoming().createdAt == request.time;
+      // an answer stays as it is; only the photo mark can be added
+      allow update: if isPlayer() && existing().uid == me() && onlyChanged(['photo']) && incoming().photo == true;
+      allow delete: if false;
+    }
+
+    // ---------- couple/main: the dates that matter to both ----------
+    function dateOk(l, i) {
+      return l.size() <= i || (l[i] is map && l[i].keys().hasOnly(['name', 'date']) && l[i].keys().hasAll(['name', 'date'])
+        && textOf(l[i].name, 1, 40) && isDay(l[i].date));
+    }
+    match /couple/{docId} {
+      allow read: if isPlayer();
+      allow create, update: if isPlayer() && docId == 'main'
+        && incoming().keys().hasOnly(['since', 'dates', 'updatedBy', 'updatedAt'])
+        && incoming().keys().hasAll(['since', 'dates', 'updatedBy', 'updatedAt'])
+        && (incoming().since == '' || isDay(incoming().since))
+        && incoming().dates is list && incoming().dates.size() <= 8
+        && dateOk(incoming().dates, 0) && dateOk(incoming().dates, 1) && dateOk(incoming().dates, 2) && dateOk(incoming().dates, 3)
+        && dateOk(incoming().dates, 4) && dateOk(incoming().dates, 5) && dateOk(incoming().dates, 6) && dateOk(incoming().dates, 7)
+        && incoming().updatedBy == me()
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // ---------- messages: the private chat ----------
+    function validMessage() {
+      let d = incoming();
+      let keys = ['uid', 'kind', 'text', 'ref', 'mime', 'size', 'parts', 'w', 'h', 'secs', 'replyTo', 'reactions', 'createdAt'];
+      return d.keys().hasOnly(keys) && d.keys().hasAll(keys)
+        && d.uid == me()
+        && d.kind in ['text', 'photo', 'gif', 'sticker', 'voice', 'video']
+        && textOf(d.text, d.kind == 'text' ? 1 : 0, 2000)
+        && textOf(d.ref, 0, 500)
+        && (d.kind != 'sticker' || d.ref.matches('^[a-z-]{2,24}$'))
+        && (d.kind != 'gif' || d.parts > 0 || d.ref.matches('^https://(media[0-9]*|i)[.]giphy[.]com/.+$'))
+        && textOf(d.mime, 0, 60)
+        && intIn(d.size, 0, 7200000) && intIn(d.parts, 0, 8)
+        && (d.kind in ['photo', 'voice', 'video'] ? d.parts > 0 : true)
+        && intIn(d.w, 0, 10000) && intIn(d.h, 0, 10000) && intIn(d.secs, 0, 600)
+        && textOf(d.replyTo, 0, 40)
+        && d.reactions is map && d.reactions.size() == 0
+        && d.createdAt == request.time;
+    }
+    match /messages/{id} {
+      allow read: if isPlayer();
+      allow create: if isPlayer() && validMessage();
+      // either person sets or removes only their own reaction
+      allow update: if isPlayer() && onlyChanged(['reactions'])
+        && incoming().reactions is map
+        && incoming().reactions.diff(existing().reactions).affectedKeys().hasOnly([me()])
+        && (!(me() in incoming().reactions) || textOf(incoming().reactions[me()], 1, 16));
+      allow delete: if isPlayer() && existing().uid == me();
+    }
+
+    // ---------- media: the pieces of a photo, voice note or video ----------
+    match /media/{id} {
+      allow get: if isPlayer();
+      allow create: if isPlayer()
+        && id.matches('^[A-Za-z0-9]{20}_[0-7]$')
+        && incoming().keys().hasOnly(['uid', 'data', 'createdAt'])
+        && incoming().keys().hasAll(['uid', 'data', 'createdAt'])
+        && incoming().uid == me()
+        && incoming().data is bytes && incoming().data.size() <= 900000
+        && incoming().createdAt == request.time;
+      allow delete: if isPlayer() && existing().uid == me();
+    }
+
+    // ---------- chatState: when each person last read, was active or typed ----------
+    match /chatState/{uid} {
+      allow read: if isPlayer();
+      allow create, update: if isPlayer() && uid == me()
+        && incoming().keys().hasOnly(['readAt', 'activeAt', 'typingAt'])
+        && incoming().get('readAt', request.time) is timestamp
+        && incoming().get('activeAt', request.time) is timestamp
+        && incoming().get('typingAt', request.time) is timestamp;
+    }
+
+    // ---------- push: where to send each person's phone alerts ----------
+    match /push/{uid} {
+      allow read: if isPlayer();
+      allow create, update: if isPlayer() && uid == me()
+        && incoming().keys().hasOnly(['subs']) && incoming().subs is list && incoming().subs.size() <= 5;
+      allow delete: if isPlayer() && uid == me();
+    }
+    // ======================== NEW: couple update (end) ========================
+
     // ---------- presence: live walking together (opt-in, reciprocal) ----------
     // You can read the other person's position only while they share AND you share.
     function emotes() { return ['', '👋', '😂', '☕', '🌸', '💛', '🐾']; }

@@ -4,6 +4,7 @@ import { BADGES, EGGS, GAME_IDS, GAME_TITLE, MAX_SCORE, PIECE_IDS, ZONES, type G
 import { friendlyError } from '../data/backend'
 import { useSettings } from '../hooks/useSettings'
 import { nameOf, useWorld } from '../hooks/useWorld'
+import { dailyPoints } from '../utils/couple'
 import { coffeePoints } from '../utils/games'
 import { AvatarPreview, Sheet, Stamp } from './ui'
 
@@ -33,14 +34,14 @@ export function PetPortrait({ complete }: { complete: boolean }) {
 }
 
 export function Passport({ onClose, onOpenEnding, onPlay }: { onClose: () => void; onOpenEnding: () => void; onPlay: (g: GameId) => void }) {
-  const { me, partner, role, scores, friendly, world, backend, user, partnerUid, players } = useWorld()
+  const { me, partner, role, scores, friendly, world, daily, backend, user, partnerUid, players } = useWorld()
   const { toast } = useSettings()
   const [busy, setBusy] = useState(false)
   if (!me || !role || !user) return null
 
   const best = (uid: string | undefined, g: GameId) => scores.find((s) => s.uid === uid && s.gameId === g)
-  const myPoints = coffeePoints(scores, user.uid, me.pieces.length)
-  const partnerPoints = partner ? coffeePoints(scores, partner.uid, partner.pieces.length) : 0
+  const myPoints = coffeePoints(scores, user.uid, me.pieces.length) + dailyPoints(daily, user.uid)
+  const partnerPoints = partner ? coffeePoints(scores, partner.uid, partner.pieces.length) + dailyPoints(daily, partner.uid) : 0
   const portraitDone = players.length === 2 && players.every((p) => world.petArtifacts[p.uid])
   const incoming = friendly.filter((c) => c.targetUid === user.uid)
   const outgoing = friendly.filter((c) => c.creatorUid === user.uid)
@@ -80,7 +81,7 @@ export function Passport({ onClose, onOpenEnding, onPlay }: { onClose: () => voi
           </div>
         )}
       </section>
-      <p className="fine">Coffee points = a tenth of your best scores (+25 once for all five postcard pieces). A game record, not a measure of anything else.</p>
+      <p className="fine">Coffee points = a tenth of your best scores, 25 once for all five postcard pieces, and what you earn with the daily question. A game record, not a measure of anything else.</p>
 
       <h3>Best scores</h3>
       <table className="scores">

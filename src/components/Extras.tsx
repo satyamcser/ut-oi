@@ -67,7 +67,7 @@ const TRICKS: { id: SimbaTrick; label: string; reply: string }[] = [
   { id: 'highfive', label: '✋ High five', reply: 'Paw meets hand. A historic agreement.' },
 ]
 
-export function SimbaCorner({ onClose, onTrick }: { onClose: () => void; onTrick: (t: SimbaTrick, reply: string) => void }) {
+export function SimbaCorner({ onClose, onTrick, onChat }: { onClose: () => void; onTrick: (t: SimbaTrick, reply: string) => void; onChat: () => void }) {
   const [line] = useState(() => {
     if (todaysSurprise()?.from === 'simba') return dailyFrom('simba')[0].lines
     return SIMBA_LINES[Math.floor(Math.random() * SIMBA_LINES.length)]
@@ -105,6 +105,9 @@ export function SimbaCorner({ onClose, onTrick }: { onClose: () => void; onTrick
             {t.label}
           </button>
         ))}
+        <button className="btn btn-primary" onClick={onChat}>
+          💬 Chat with Simba
+        </button>
       </div>
       <p className="fine">Treats given on this device: {treats}. Simba’s official position: not enough.</p>
     </Sheet>

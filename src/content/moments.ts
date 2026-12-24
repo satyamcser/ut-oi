@@ -287,4 +287,5 @@ export const SCORECARD: { label: string; options: string[] }[] = [
   { label: 'Final note', options: ['Must eat dinner', 'Must drink water', 'Must sleep early'] },
 ]
 
-export const PHOTO_LIMITS = { caption: 300, maxChars: 900_000, maxSide: 1280 }
+// Everything shares 1 GB of free space, so new photos are kept well below what the rules allow.
+export const PHOTO_LIMITS = { caption: 300, maxChars: 300_000, maxSide: 1280 }

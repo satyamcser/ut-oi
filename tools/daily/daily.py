@@ -15,6 +15,7 @@ SITE = 'https://satyamcser.github.io/ut-oi/'
 TODAY = datetime.date.today().isoformat()
 SPOTS = ['benches', 'fence', 'trees', 'cafe', 'pavement']
 VISUAL_DAYS = (1, 4, 6)  # Tuesday, Friday, Sunday
+KINDS = ('open', 'guess', 'quiz')  # take turns, like the list in src/content/questions.ts
 
 
 def stop(msg):
@@ -54,9 +55,10 @@ def start():
     now = datetime.date.today()
     print('OK. Today is', now.strftime('%A'), TODAY)
     print('Small object today:', 'YES, at spot "%s"' % min(SPOTS, key=lambda s: last.get(s, '')) if now.weekday() in VISUAL_DAYS else 'no')
+    print('Tomorrow\'s question ("ask") must be of kind:', KINDS[((now - datetime.date(1970, 1, 1)).days + 1) % 3])
     print('Recent entries (do not repeat their ideas):')
     for d in days[-30:]:
-        print(' ', d['date'], d['from'], d.get('item', ''), '|', ' / '.join(d['lines']), '|', d.get('prop', {}).get('name', ''))
+        print(' ', d['date'], d['from'], d.get('item', ''), '|', ' / '.join(d['lines']), '|', d.get('prop', {}).get('name', ''), '|', d.get('ask', {}).get('q', ''))
 
 
 def preview(out):
@@ -114,6 +116,8 @@ def publish():
     before, after = json.loads(git('show', f'HEAD:{FILE}'))['days'], load()
     if after[:-1] != before or after[-1]['date'] != TODAY:
         stop('expected the old entries untouched plus exactly one new entry, dated today.')
+    if 'ask' not in after[-1]:
+        stop('today\'s entry has no question for tomorrow ("ask").')
     checks()
     git('add', '--', FILE)
     if git('diff', '--cached', '--name-only').split() != [FILE]:

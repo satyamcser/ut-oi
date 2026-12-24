@@ -7,9 +7,12 @@ import type { Direction } from '../content/phrases'
 import { friendlyError } from '../data/backend'
 import { bus } from '../game/bus'
 import { pawprintScore } from '../game/map/courtyardMaze'
+import { ChatProvider, useChat } from '../hooks/useChat'
+import { useGameDay } from '../hooks/useGameDay'
 import { useNotifications } from '../hooks/useNotifications'
 import { useSettings, type CameraView } from '../hooks/useSettings'
 import { nameOf, useWorld } from '../hooks/useWorld'
+import { dailyPoints, specialToday, streak } from '../utils/couple'
 import { coffeePoints } from '../utils/games'
 import { CHAPTERS, chapterFor, nextChapter, sharedMemories } from '../content/chapters'
 import type { SceneId } from '../content/moments'
@@ -23,8 +26,10 @@ import { downloadDataUrl, LANTERN_MARK, LanternSheet, polaroid, SimbaCorner } fr
 import { districtAt } from '../game/map/hanoiMap'
 import { EndingView, LetterView, NoticeBoard, QuestMap, SettingsPanel, ZonePanel } from './Panels'
 import { Passport } from './Passport'
+import { Messenger } from './chat/Messenger'
 import { LittleWorld, useMomentNews } from './LittleWorld'
 import { PostcardStudio } from './PostcardStudio'
+import type { Extra } from './Together'
 import { Sheet, Stamp, timeAgo } from './ui'
 
 type Overlay =
@@ -32,7 +37,8 @@ type Overlay =
   | { k: 'game'; game: Exclude<GameId, 'language' | 'pawprints'> }
   | { k: 'academy' }
   | { k: 'studio'; tab: 'compose' | 'album' | 'moments' }
-  | { k: 'world'; scene?: SceneId }
+  | { k: 'world'; scene?: SceneId; extra?: Extra }
+  | { k: 'chat' }
   | { k: 'passport' }
   | { k: 'settings' }
   | { k: 'map' }
@@ -55,6 +61,14 @@ const CAMERAS: Record<CameraView, { name: string; next: CameraView; hint: string
 type Mounted = { kind: '2d'; g: Phaser.Game; mod: GameModule } | { kind: '3d'; h: import('../game3d/createGame3d').Game3D }
 
 export function GameView() {
+  return (
+    <ChatProvider>
+      <Street />
+    </ChatProvider>
+  )
+}
+
+function Street() {
   const world = useWorld()
   const { me, partner, role, user, scores, sync, backend, unlock, updateMe } = world
   const { play, reduced, toast, settings, setSettings } = useSettings()
@@ -69,6 +83,8 @@ export function GameView() {
   const [avatarBusy, setAvatarBusy] = useState(false)
   const pawSave = useScoreSave('pawprints')
   const news = useMomentNews()
+  const { unread } = useChat()
+  const today = useGameDay()
 
   // ---- chapters: grow with shared memories, never go back down (per device floor) ----
   const memories = sharedMemories({ postcards: world.postcards, replies: world.replies, moments: world.moments, stories: world.stories })
@@ -233,6 +249,32 @@ export function GameView() {
     newsShown.current = true
     toast(`✨ ${dailyNews(today)}`)
   }, [ready, toast])
+
+  const special = specialToday(world.couple, today)
+  const specialShown = useRef('')
+  useEffect(() => {
+    if (!ready || !special || specialShown.current === special) return
+    specialShown.current = special
+    play('win')
+    toast(`🎉 Today: ${special}!`, 'good')
+  }, [ready, special, play, toast])
+
+  // A tapped message alert opens the chat straight away.
+  useEffect(() => {
+    const open = () => {
+      if (location.hash !== '#chat') return
+      history.replaceState(null, '', location.pathname + location.search)
+      setOverlay({ k: 'chat' })
+    }
+    const onAlert = (e: MessageEvent) => e.data === '#chat' && setOverlay({ k: 'chat' })
+    open()
+    window.addEventListener('hashchange', open)
+    navigator.serviceWorker?.addEventListener('message', onAlert)
+    return () => {
+      window.removeEventListener('hashchange', open)
+      navigator.serviceWorker?.removeEventListener('message', onAlert)
+    }
+  }, [])
 
   const say = useCallback((lines: Line[], then?: () => void) => setDialogue({ lines, i: 0, then }), [])
 
@@ -468,7 +510,9 @@ export function GameView() {
   }
 
   if (!me || !role || !user) return null
-  const points = coffeePoints(scores, user.uid, me.pieces.length)
+  const points = coffeePoints(scores, user.uid, me.pieces.length) + dailyPoints(world.daily, user.uid)
+  const inARow = streak(world.daily, today).now
+  const askWaiting = !world.coupleOff && Boolean(partnerUid) && !world.daily.some((a) => a.uid === user.uid && a.day === today)
   const letterReady = me.visited.length >= 5 && !me.letterSeen
   const advance = () => {
     if (!dialogue) return
@@ -492,13 +536,17 @@ export function GameView() {
 
       <header className="hud">
         <span className="hud-title">{TITLE}</span>
-        <span className="hud-points" title="Coffee points">
+        <button className="hud-points" onClick={() => setOverlay({ k: 'world', extra: 'today' })} title="Coffee points and streak" aria-label={`${points} coffee points, ${inARow} days in a row. Open today’s question.`}>
           ☕ {points}
-        </span>
+          {inARow > 0 && ` · 🔥 ${inARow}`}
+        </button>
         <span className={`sync sync-${sync.kind}`} role="status">
           {sync.kind === 'demo' ? 'DEMO · not saved' : sync.kind === 'offline' ? 'Offline · not syncing' : `Synced ${timeAgo(sync.lastSynced)}`}
         </span>
         <span className="hud-actions" hidden={overlay?.k === 'paw'}>
+          <button className="hud-btn hud-world" onClick={() => setOverlay({ k: 'chat' })} aria-label={unread ? `Chat, ${unread} new` : 'Chat'} title="Chat">
+            💬{unread > 0 && <span className="hud-badge" aria-hidden="true">{unread > 99 ? '99+' : unread}</span>}
+          </button>
           <button className="hud-btn" onClick={() => void takePhoto()} aria-label="Photo booth: save a picture" title="Photo booth">
             📸
           </button>
@@ -536,6 +584,11 @@ export function GameView() {
       {!letterReady && news.count > 0 && !paused && (
         <button className="letter-flag note-flag" onClick={() => setOverlay({ k: 'world' })}>
           💌 There’s something for you in Our Little World
+        </button>
+      )}
+      {!letterReady && news.count === 0 && askWaiting && !showTutorial && !paused && (
+        <button className="letter-flag note-flag" onClick={() => setOverlay({ k: 'world', extra: 'today' })}>
+          🔥 Today’s question is waiting
         </button>
       )}
       {showTutorial && !paused && ready && (
@@ -670,7 +723,8 @@ export function GameView() {
         />
       )}
       {overlay?.k === 'studio' && <PostcardStudio startTab={overlay.tab} onClose={() => setOverlay(null)} />}
-      {overlay?.k === 'world' && <LittleWorld initialScene={overlay.scene} onClose={() => setOverlay(null)} onSettings={() => setOverlay({ k: 'settings' })} />}
+      {overlay?.k === 'world' && <LittleWorld initialScene={overlay.scene} initialExtra={overlay.extra} onClose={() => setOverlay(null)} onSettings={() => setOverlay({ k: 'settings' })} />}
+      {overlay?.k === 'chat' && <Messenger onClose={() => setOverlay(null)} />}
       {overlay?.k === 'passport' && (
         <Passport
           onClose={() => setOverlay(null)}
@@ -706,6 +760,7 @@ export function GameView() {
       {overlay?.k === 'simba' && (
         <SimbaCorner
           onClose={() => setOverlay(null)}
+          onChat={() => setOverlay({ k: 'world', extra: 'simba' })}
           onTrick={(t, reply) => {
             setOverlay(null)
             play('woof')

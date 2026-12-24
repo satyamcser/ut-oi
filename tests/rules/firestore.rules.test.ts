@@ -5,7 +5,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { assertFails, assertSucceeds, initializeTestEnvironment, type RulesTestEnvironment } from '@firebase/rules-unit-testing'
-import { addDoc, collection, deleteDoc, doc, getDoc, getDocs, serverTimestamp, setDoc, Timestamp, updateDoc } from 'firebase/firestore'
+import { addDoc, Bytes, collection, deleteDoc, doc, getDoc, getDocs, serverTimestamp, setDoc, Timestamp, updateDoc } from 'firebase/firestore'
 import { afterAll, beforeAll, beforeEach, describe, it } from 'vitest'
 
 const SATYAM = 'satyam-uid'
@@ -380,5 +380,111 @@ describe('presence (live walking together)', () => {
     await seed(`presence/${UT}`, { share: false, here: false, x: 1, y: 1, dir: 0, emote: '', emoteAt: 0, updatedAt: Timestamp.fromMillis(Date.now() - 5000) })
     await assertFails(getDoc(doc(db(SATYAM), 'presence', UT)))
     await assertSucceeds(getDoc(doc(db(UT), 'presence', UT)))
+  })
+})
+
+describe('daily question', () => {
+  const today = new Date(Date.now() + 3_600_000).toISOString().slice(0, 10)
+  const other = new Date(Date.now() - 3 * 86_400_000).toISOString().slice(0, 10)
+  const answer = (uid: string, extra: Record<string, unknown> = {}) => ({ uid, day: today, kind: 'open', question: 'What made you smile?', answer: 'Rain', guess: '', correct: false, photo: false, createdAt: serverTimestamp(), ...extra })
+  it('one answer each, today only, and it stays as it is', async () => {
+    const mine = doc(db(UT), 'daily', `${today}_${UT}`)
+    await assertFails(setDoc(doc(db(SATYAM), 'daily', `${today}_${UT}`), answer(UT)))
+    await assertFails(setDoc(doc(db(UT), 'daily', `${other}_${UT}`), answer(UT, { day: other })))
+    await assertFails(setDoc(doc(db(UT), 'daily', `${today}_${UT}_2`), answer(UT)))
+    await assertFails(setDoc(mine, answer(UT, { photo: true })))
+    await assertFails(setDoc(mine, answer(UT, { answer: 'x'.repeat(301) })))
+    await assertFails(setDoc(mine, answer(UT, { kind: 'exam' })))
+    await assertSucceeds(setDoc(mine, answer(UT)))
+    await assertFails(updateDoc(mine, { answer: 'Sun' }))
+    await assertFails(updateDoc(doc(db(SATYAM), 'daily', `${today}_${UT}`), { photo: true }))
+    await assertSucceeds(updateDoc(mine, { photo: true }))
+    await assertFails(updateDoc(mine, { photo: false }))
+    await assertFails(deleteDoc(mine))
+    await assertSucceeds(getDocs(collection(db(SATYAM), 'daily')))
+    await assertFails(getDocs(collection(db(STRANGER), 'daily')))
+    await assertFails(getDocs(collection(db(null), 'daily')))
+  })
+})
+
+describe('special dates', () => {
+  const dates = (uid: string, extra: Record<string, unknown> = {}) => ({ since: '2026-01-01', dates: [{ name: 'Birthday', date: '2000-01-02' }], updatedBy: uid, updatedAt: serverTimestamp(), ...extra })
+  it('both can change them, nobody else can see them', async () => {
+    await assertSucceeds(setDoc(doc(db(UT), 'couple', 'main'), dates(UT)))
+    await assertSucceeds(setDoc(doc(db(SATYAM), 'couple', 'main'), dates(SATYAM, { since: '', dates: [] })))
+    await assertSucceeds(setDoc(doc(db(UT), 'couple', 'main'), dates(UT, { dates: Array.from({ length: 8 }, (_, i) => ({ name: `d${i}`, date: '2000-01-02' })) })))
+    await assertFails(setDoc(doc(db(UT), 'couple', 'main'), dates(UT, { dates: Array.from({ length: 9 }, (_, i) => ({ name: `d${i}`, date: '2000-01-02' })) })))
+    await assertFails(setDoc(doc(db(UT), 'couple', 'main'), dates(UT, { dates: [{ name: '', date: '2000-01-02' }] })))
+    await assertFails(setDoc(doc(db(UT), 'couple', 'main'), dates(UT, { since: 'soon' })))
+    await assertFails(setDoc(doc(db(UT), 'couple', 'main'), dates(SATYAM)))
+    await assertFails(setDoc(doc(db(UT), 'couple', 'other'), dates(UT)))
+    await assertFails(getDoc(doc(db(STRANGER), 'couple', 'main')))
+  })
+})
+
+describe('chat', () => {
+  const msg = (uid: string, extra: Record<string, unknown> = {}) => ({ uid, kind: 'text', text: 'hi', ref: '', mime: '', size: 0, parts: 0, w: 0, h: 0, secs: 0, replyTo: '', reactions: {}, createdAt: serverTimestamp(), ...extra })
+  const ID = 'abcdefghij0123456789'
+  it('messages: only as yourself, only known kinds', async () => {
+    const at = (uid: string | null) => doc(db(uid), 'messages', ID)
+    await assertFails(setDoc(at(STRANGER), msg(STRANGER)))
+    await assertFails(setDoc(at(null), msg(UT)))
+    await assertFails(setDoc(at(UT), msg(SATYAM)))
+    await assertFails(setDoc(at(UT), msg(UT, { text: '' })))
+    await assertFails(setDoc(at(UT), msg(UT, { text: 'x'.repeat(2001) })))
+    await assertFails(setDoc(at(UT), msg(UT, { kind: 'photo', text: '' })))
+    await assertFails(setDoc(at(UT), msg(UT, { kind: 'gif', text: '', ref: 'https://evil.example/a.gif' })))
+    await assertFails(setDoc(at(UT), msg(UT, { kind: 'sticker', text: '', ref: '<b>' })))
+    await assertFails(setDoc(at(UT), msg(UT, { extra: 1 })))
+    await assertFails(setDoc(at(UT), msg(UT, { createdAt: Timestamp.fromMillis(0) })))
+    await assertSucceeds(setDoc(at(UT), msg(UT)))
+    await assertSucceeds(addDoc(collection(db(UT), 'messages'), msg(UT, { kind: 'gif', text: '', ref: 'https://media4.giphy.com/media/v1.abc/200w.gif?cid=1' })))
+    await assertSucceeds(addDoc(collection(db(UT), 'messages'), msg(UT, { kind: 'sticker', text: '', ref: 'miss-ut' })))
+    await assertSucceeds(addDoc(collection(db(UT), 'messages'), msg(UT, { kind: 'video', text: '', mime: 'video/mp4', size: 3_000_000, parts: 4, w: 640, h: 360, secs: 30 })))
+    await assertSucceeds(getDocs(collection(db(SATYAM), 'messages')))
+    await assertFails(getDocs(collection(db(STRANGER), 'messages')))
+  })
+
+  it('messages: each sets only their own reaction, only the writer deletes', async () => {
+    const at = (uid: string) => doc(db(uid), 'messages', ID)
+    await assertSucceeds(setDoc(at(UT), msg(UT)))
+    await assertSucceeds(updateDoc(at(SATYAM), { [`reactions.${SATYAM}`]: '💛' }))
+    await assertFails(updateDoc(at(SATYAM), { [`reactions.${UT}`]: '😂' }))
+    await assertFails(updateDoc(at(UT), { text: 'changed' }))
+    await assertSucceeds(updateDoc(at(UT), { [`reactions.${UT}`]: '🔥' }))
+    await assertSucceeds(updateDoc(at(SATYAM), { reactions: { [UT]: '🔥' } }))
+    await assertFails(deleteDoc(at(SATYAM)))
+    await assertSucceeds(deleteDoc(at(UT)))
+  })
+
+  it('files: small pieces, private to the two of them', async () => {
+    const piece = (uid: string, bytes: number) => ({ uid, data: Bytes.fromUint8Array(new Uint8Array(bytes)), createdAt: serverTimestamp() })
+    await assertSucceeds(setDoc(doc(db(UT), 'media', `${ID}_0`), piece(UT, 900_000)))
+    await assertFails(setDoc(doc(db(UT), 'media', `${ID}_1`), piece(UT, 900_001)))
+    await assertFails(setDoc(doc(db(UT), 'media', `${ID}_8`), piece(UT, 10)))
+    await assertFails(setDoc(doc(db(UT), 'media', `${ID}_1`), piece(SATYAM, 10)))
+    await assertFails(setDoc(doc(db(STRANGER), 'media', `${ID}_1`), piece(STRANGER, 10)))
+    await assertSucceeds(getDoc(doc(db(SATYAM), 'media', `${ID}_0`)))
+    await assertFails(getDoc(doc(db(STRANGER), 'media', `${ID}_0`)))
+    await assertFails(deleteDoc(doc(db(SATYAM), 'media', `${ID}_0`)))
+    await assertSucceeds(deleteDoc(doc(db(UT), 'media', `${ID}_0`)))
+  })
+
+  it('seen, active and phone addresses: your own only', async () => {
+    const now = { readAt: serverTimestamp(), activeAt: serverTimestamp() }
+    await assertSucceeds(setDoc(doc(db(UT), 'chatState', UT), now, { merge: true }))
+    await assertSucceeds(setDoc(doc(db(UT), 'chatState', UT), { typingAt: serverTimestamp() }, { merge: true }))
+    await assertFails(setDoc(doc(db(UT), 'chatState', SATYAM), now))
+    await assertFails(setDoc(doc(db(UT), 'chatState', UT), { mood: 'x' }, { merge: true }))
+    await assertSucceeds(getDoc(doc(db(SATYAM), 'chatState', UT)))
+    await assertSucceeds(getDoc(doc(db(SATYAM), 'chatState', SATYAM)))
+    await assertFails(getDoc(doc(db(STRANGER), 'chatState', UT)))
+
+    const subs = [{ endpoint: 'https://push.example/1', p256dh: 'a', auth: 'b' }]
+    await assertSucceeds(setDoc(doc(db(UT), 'push', UT), { subs }))
+    await assertFails(setDoc(doc(db(UT), 'push', SATYAM), { subs }))
+    await assertFails(setDoc(doc(db(UT), 'push', UT), { subs: Array(6).fill(subs[0]) }))
+    await assertSucceeds(getDoc(doc(db(SATYAM), 'push', UT)))
+    await assertFails(getDoc(doc(db(STRANGER), 'push', UT)))
   })
 })

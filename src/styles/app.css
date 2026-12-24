@@ -758,7 +758,17 @@ body:has(.tutorial) .toasts {
   top: 160px; /* under the first-visit hint */
 }
 @media (max-width: 560px) {
-  /* the top buttons wrap onto a second row here */
+  /* the top buttons get a second row of their own here, all in one line */
+  .hud-actions {
+    flex: 1 1 100%;
+    justify-content: flex-end;
+    gap: 4px;
+  }
+  .hud-btn {
+    flex: 0 1 44px;
+    min-width: 0;
+    padding: 0;
+  }
   .tutorial,
   .letter-flag {
     top: 118px;

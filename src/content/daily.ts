@@ -2,6 +2,8 @@
 // per date), so adding one never touches the game's code. Nothing here is saved.
 import data from './daily.json'
 import type { Line, Speaker } from './dialogue'
+import { dayNumber, shiftDay } from '../utils/couple'
+import { QUESTIONS, type Ask } from './questions'
 
 export type DailyFrom = 'seller' | 'cat' | 'simba' | 'chalkboard'
 export type DailySpot = 'benches' | 'fence' | 'trees' | 'cafe' | 'pavement'
@@ -20,6 +22,7 @@ export interface DailyDay {
   lines: string[]
   note?: string // a closing line from SYSTEM
   prop?: DailyProp
+  ask?: Ask // the question for the NEXT game day, so a day’s question never changes once it has begun
 }
 
 const DAYS = data.days as unknown as DailyDay[]
@@ -64,3 +67,6 @@ export const dailyProps = (now = new Date(), days = DAYS): DailyProp[] => {
   for (const d of shown(now, days)) if (d.prop && !bySpot.has(d.prop.spot)) bySpot.set(d.prop.spot, d.prop)
   return [...bySpot.values()]
 }
+
+/** The question for one game day. */
+export const askFor = (day: string, days = DAYS): Ask => days.find((d) => d.ask && shiftDay(d.date, 1) === day)?.ask ?? QUESTIONS[dayNumber(day) % QUESTIONS.length]

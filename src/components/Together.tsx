@@ -1,20 +1,26 @@
 // Small shared activities inside Our Little World: question jar, two-player
-// mini-story, photo stories and the imaginary café board. None of them keep
-// score, none of them need an answer.
-import { useEffect, useState } from 'react'
+// mini-story, the photo of the day and the imaginary café board.
+import { useState } from 'react'
 import { CAFE_COLORS, CAFE_LIMITS, JAR_QUESTIONS, PHOTO_LIMITS, STORY_LIMITS, STORY_MODES, type CafeColor, type StoryMode } from '../content/moments'
 import { LIMITS } from '../content/ids'
 import { friendlyError } from '../data/backend'
 import { useSettings } from '../hooks/useSettings'
+import { useGameDay } from '../hooks/useGameDay'
 import { nameOf, useWorld } from '../hooks/useWorld'
 import type { PhotoStory, Story } from '../models/types'
+import { gameDay } from '../utils/couple'
+import { toJpeg } from '../utils/media'
+import { longDate, usePhotos } from './Couple'
 import { timeAgo } from './ui'
 
-export type Extra = 'jar' | 'story' | 'photos' | 'cafe'
+export type Extra = 'today' | 'dates' | 'simba' | 'jar' | 'story' | 'photos' | 'cafe'
 export const EXTRAS: { id: Extra; label: string }[] = [
+  { id: 'today', label: '🔥 Today’s question' },
+  { id: 'photos', label: '📷 Photo of the day' },
+  { id: 'dates', label: '📅 Our special dates' },
+  { id: 'simba', label: '🐾 Chat with Simba' },
   { id: 'jar', label: '🫙 Question jar' },
   { id: 'story', label: '📖 Mini-story' },
-  { id: 'photos', label: '📷 Photo stories' },
   { id: 'cafe', label: '🍲 Our café board' },
 ]
 
@@ -197,133 +203,121 @@ export function MiniStory() {
   )
 }
 
-// ------------------------------------------------------------------ photo stories
-
-/** Resize and re-encode on the device. Re-encoding also drops EXIF data such as GPS location. */
-async function toJpeg(file: File): Promise<string> {
-  const url = URL.createObjectURL(file)
-  try {
-    const img = await new Promise<HTMLImageElement>((res, rej) => {
-      const i = new Image()
-      i.onload = () => res(i)
-      i.onerror = () => rej(new Error('That file doesn’t look like a photo.'))
-      i.src = url
-    })
-    let side = PHOTO_LIMITS.maxSide
-    for (let attempt = 0; attempt < 6; attempt++) {
-      const scale = Math.min(1, side / Math.max(img.naturalWidth, img.naturalHeight))
-      const c = document.createElement('canvas')
-      c.width = Math.max(1, Math.round(img.naturalWidth * scale))
-      c.height = Math.max(1, Math.round(img.naturalHeight * scale))
-      c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height)
-      for (const q of [0.82, 0.7, 0.58]) {
-        const data = c.toDataURL('image/jpeg', q)
-        if (data.length <= PHOTO_LIMITS.maxChars) return data
-      }
-      side = Math.round(side * 0.75)
-    }
-    throw new Error('That photo is too large, even after shrinking.')
-  } finally {
-    URL.revokeObjectURL(url)
-  }
-}
+// ------------------------------------------------------------------ photo of the day
 
 export function PhotoCorner() {
   const { backend, user, players } = useWorld()
   const { toast } = useSettings()
   const partnerName = usePartnerName()
   const { busy, run } = useRun()
-  const [list, setList] = useState<PhotoStory[] | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const today = useGameDay()
+  const [count, setCount] = useState(30)
+  const { list, error, added } = usePhotos(count)
   const [draft, setDraft] = useState<string | null>(null)
   const [caption, setCaption] = useState('')
   const [preparing, setPreparing] = useState(false)
 
-  useEffect(() => backend.watchPhotos(setList, setError), [backend])
   if (!user) return null
   const nameFor = (uid: string) => players.find((p) => p.uid === uid)?.displayName ?? nameOf(backend.roleOf(uid))
+  const days = new Map<string, PhotoStory[]>()
+  for (const p of list ?? []) {
+    const d = gameDay(p.createdAt ?? undefined)
+    days.set(d, [...(days.get(d) ?? []), p])
+  }
 
   return (
     <div className="lw">
-      <div className="lw-card">
-        <p className="lw-card-title">Share a photo and why it mattered</p>
-        <p className="fine">
-          Only you and {partnerName} can see these. Photos are shrunk on your device first, and location data inside the photo is removed. Please only share photos that are yours to share.
-        </p>
-        <label className="btn lw-file">
-          {preparing ? 'Preparing…' : draft ? 'Choose a different photo' : 'Choose a photo'}
-          <input
-            type="file"
-            accept="image/*"
-            className="sr-only"
-            disabled={preparing}
-            onChange={async (e) => {
-              const f = e.target.files?.[0]
-              e.target.value = ''
-              if (!f) return
-              setPreparing(true)
-              try {
-                setDraft(await toJpeg(f))
-              } catch (err) {
-                toast(err instanceof Error ? err.message : 'Could not read that photo.', 'error')
-              } finally {
-                setPreparing(false)
-              }
-            }}
-          />
-        </label>
-        {draft && (
-          <>
-            <img className="lw-photo" src={draft} alt="Preview of the photo you chose" />
-            <label className="field">
-              <span>
-                A few sentences <em className="fine">{caption.length}/{PHOTO_LIMITS.caption}</em>
-              </span>
-              <textarea rows={2} value={caption} maxLength={PHOTO_LIMITS.caption} onChange={(e) => setCaption(e.target.value)} placeholder="Why this moment mattered…" />
-            </label>
-            <div className="row">
-              <button
-                className="btn btn-primary"
-                disabled={busy}
-                onClick={() =>
-                  void run(() => backend.addPhoto(user.uid, draft, caption.trim()), `Shared with ${partnerName}.`).then((ok) => {
-                    if (ok) {
-                      setDraft(null)
-                      setCaption('')
-                    }
-                  })
+      {!added && list && (
+        <div className="lw-card">
+          <p className="lw-card-title">Your photo for today</p>
+          <p className="fine">
+            One photo each, every day, with a few words. Only you and {partnerName} can see them. Photos are shrunk on your device first, and location data inside the photo is removed.
+          </p>
+          <label className="btn lw-file">
+            {preparing ? 'Preparing…' : draft ? 'Choose a different photo' : 'Choose a photo'}
+            <input
+              type="file"
+              accept="image/*"
+              className="sr-only"
+              disabled={preparing}
+              onChange={async (e) => {
+                const f = e.target.files?.[0]
+                e.target.value = ''
+                if (!f) return
+                setPreparing(true)
+                try {
+                  setDraft((await toJpeg(f, PHOTO_LIMITS.maxSide, PHOTO_LIMITS.maxChars)).data)
+                } catch (err) {
+                  toast(err instanceof Error ? err.message : 'Could not read that photo.', 'error')
+                } finally {
+                  setPreparing(false)
                 }
-              >
-                Share with {partnerName}
-              </button>
-              <button className="btn btn-ghost" onClick={() => setDraft(null)}>
-                Cancel
-              </button>
-            </div>
-          </>
-        )}
-      </div>
-      {error && <p className="lw-note">Photo stories are resting for now — the database rules need their update (see the setup notes).</p>}
-      {!error && list === null && <p className="fine">Loading photos…</p>}
-      {list?.length === 0 && <p className="empty">No photo stories yet. Sunsets, rivers, ordinary moments — all welcome.</p>}
-      <div className="lw-photos">
-        {list?.map((p) => (
-          <figure key={p.id} className="lw-photo-card">
-            <img className="lw-photo" src={p.data} alt={p.caption || `A photo from ${nameFor(p.authorUid)}`} loading="lazy" />
-            {p.caption && <figcaption>{p.caption}</figcaption>}
-            <footer className="row between">
-              <span className="by">
-                {nameFor(p.authorUid)} · {p.pending ? 'sending…' : timeAgo(p.createdAt)}
-              </span>
-              {p.authorUid === user.uid && (
-                <button className="btn btn-small btn-ghost" disabled={busy} onClick={() => window.confirm('Delete this photo for both of you?') && void run(() => backend.deletePhoto(p.id))}>
-                  Delete
+              }}
+            />
+          </label>
+          {draft && (
+            <>
+              <img className="lw-photo" src={draft} alt="Preview of the photo you chose" />
+              <label className="field">
+                <span>
+                  A few words <em className="fine">{caption.length}/{PHOTO_LIMITS.caption}</em>
+                </span>
+                <textarea rows={2} value={caption} maxLength={PHOTO_LIMITS.caption} onChange={(e) => setCaption(e.target.value)} placeholder="Why this one…" />
+              </label>
+              <div className="row">
+                <button
+                  className="btn btn-primary"
+                  disabled={busy}
+                  onClick={() =>
+                    void run(() => backend.addPhoto(user.uid, draft, caption.trim()), `Shared with ${partnerName}.`).then((ok) => {
+                      if (ok) {
+                        setDraft(null)
+                        setCaption('')
+                      }
+                    })
+                  }
+                >
+                  Share with {partnerName}
                 </button>
-              )}
-            </footer>
-          </figure>
-        ))}
-      </div>
+                <button className="btn btn-ghost" onClick={() => setDraft(null)}>
+                  Cancel
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+      {error && <p className="lw-note">Photos are resting for now. The database rules need their update (see the setup notes).</p>}
+      {!error && list === null && <p className="fine">Loading photos…</p>}
+      {list?.length === 0 && <p className="empty">No photos yet. Lunch, the sky, a funny sign: ordinary is good.</p>}
+      {[...days].map(([d, photos]) => (
+        <section key={d} aria-label={longDate(d)}>
+          <h3 className="lw-h">{d === today ? 'Today' : longDate(d)}</h3>
+          <div className="lw-photos">
+            {photos.map((p) => (
+              <figure key={p.id} className="lw-photo-card">
+                <img className="lw-photo" src={p.data} alt={p.caption || `A photo from ${nameFor(p.authorUid)}`} loading="lazy" />
+                {p.caption && <figcaption>{p.caption}</figcaption>}
+                <footer className="row between">
+                  <span className="by">
+                    {nameFor(p.authorUid)} · {p.pending ? 'sending…' : timeAgo(p.createdAt)}
+                  </span>
+                  {p.authorUid === user.uid && (
+                    <button className="btn btn-small btn-ghost" disabled={busy} onClick={() => window.confirm('Delete this photo for both of you?') && void run(() => backend.deletePhoto(p.id))}>
+                      Delete
+                    </button>
+                  )}
+                </footer>
+              </figure>
+            ))}
+          </div>
+        </section>
+      ))}
+      {list && list.length >= count && (
+        <button className="btn" onClick={() => setCount(count + 30)}>
+          Show older photos
+        </button>
+      )}
     </div>
   )
 }

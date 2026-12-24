@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import type { WatchHandlers } from '../src/data/backend'
+import { gameDay } from '../src/utils/couple'
 import { createDemoBackend, DEMO_UIDS } from '../src/data/demoBackend'
-import type { CafeBoard, LanguageChallenge, Moment, PlayerDoc, Postcard, Reply, Story } from '../src/models/types'
+import type { CafeBoard, ChatMessage, CoupleDates, DailyAnswer, LanguageChallenge, Moment, PlayerDoc, Postcard, Reply, Story } from '../src/models/types'
 
 function watchAll() {
-  const state: { postcards: Postcard[]; langs: LanguageChallenge[]; world: Record<string, string>; moments: Moment[]; replies: Reply[]; players: PlayerDoc[]; stories: Story[]; cafe: CafeBoard | null } = {
+  const state: { postcards: Postcard[]; langs: LanguageChallenge[]; world: Record<string, string>; moments: Moment[]; replies: Reply[]; players: PlayerDoc[]; stories: Story[]; cafe: CafeBoard | null; daily: DailyAnswer[]; couple: CoupleDates | null } = {
     postcards: [],
     langs: [],
     world: {},
@@ -13,6 +14,8 @@ function watchAll() {
     players: [],
     stories: [] as Story[],
     cafe: null as CafeBoard | null,
+    daily: [],
+    couple: null as CoupleDates | null,
   }
   const h: WatchHandlers = {
     players: (p) => (state.players = p),
@@ -25,6 +28,9 @@ function watchAll() {
     replies: (r) => (state.replies = r),
     stories: (l) => (state.stories = l),
     cafe: (c) => (state.cafe = c),
+    daily: (l) => (state.daily = l),
+    couple: (c) => (state.couple = c),
+    coupleError: () => {},
     sync: () => {},
     error: () => {},
     extrasError: () => {},
@@ -33,6 +39,38 @@ function watchAll() {
 }
 
 describe('demo backend follows the same ownership rules', () => {
+  it('one daily answer each, today only, and only the photo mark can change', async () => {
+    const api = createDemoBackend()
+    const { state, h } = watchAll()
+    api.watch('x', h)
+    api.demoSignIn!('ut')
+    const a = { day: gameDay(), kind: 'open' as const, question: 'q', answer: 'rain', guess: '', correct: false }
+    await api.answerDaily(DEMO_UIDS.ut, a)
+    await expect(api.answerDaily(DEMO_UIDS.ut, a)).rejects.toThrow()
+    await expect(api.answerDaily(DEMO_UIDS.ut, { ...a, day: '2020-01-01' })).rejects.toThrow()
+    await api.markDailyPhoto(DEMO_UIDS.ut, a.day)
+    expect(state.daily).toEqual([{ uid: DEMO_UIDS.ut, ...a, photo: true }])
+  })
+
+  it('chat: both can react, only the writer can delete, files come back whole', async () => {
+    const api = createDemoBackend()
+    let list: ChatMessage[] = []
+    api.watchMessages(40, (l) => (list = l), () => {})
+    api.demoSignIn!('ut')
+    const input = { kind: 'photo' as const, text: 'look', ref: '', w: 2, h: 1, secs: 0, replyTo: '' }
+    await api.sendMessage(DEMO_UIDS.ut, input, new Blob(['12345'], { type: 'image/jpeg' }))
+    expect(list[0]).toMatchObject({ kind: 'photo', size: 5, parts: 1, mime: 'image/jpeg' })
+    expect(await (await api.loadMedia(list[0])).text()).toBe('12345')
+    expect(await api.mediaUsed()).toBe(5)
+    api.demoSignIn!('satyam')
+    await api.reactMessage(DEMO_UIDS.satyam, list[0].id, '💛')
+    expect(list[0].reactions).toEqual({ [DEMO_UIDS.satyam]: '💛' })
+    await expect(api.deleteMessage(list[0])).rejects.toThrow()
+    api.demoSignIn!('ut')
+    await api.deleteMessage(list[0])
+    expect(list).toEqual([])
+  })
+
   it('authors own their postcards; reactions are per person', async () => {
     const api = createDemoBackend()
     const { state, h } = watchAll()

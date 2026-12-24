@@ -43,6 +43,10 @@ jobs:
           VITE_FIREBASE_APP_ID: ${{ vars.VITE_FIREBASE_APP_ID }}
           VITE_SATYAM_UID: ${{ vars.VITE_SATYAM_UID }}
           VITE_UT_UID: ${{ vars.VITE_UT_UID }}
+          # optional: Simba's AI chat, phone alerts, GIF search (public addresses and browser keys, never secrets)
+          VITE_RECAPTCHA_KEY: ${{ vars.VITE_RECAPTCHA_KEY }}
+          VITE_PUSH_URL: ${{ vars.VITE_PUSH_URL }}
+          VITE_GIPHY_KEY: ${{ vars.VITE_GIPHY_KEY }}
           VITE_GITHUB_REPO_NAME: ${{ vars.VITE_GITHUB_REPO_NAME || github.event.repository.name }}
           VITE_BASE_PATH: ${{ vars.VITE_BASE_PATH }}
         run: |

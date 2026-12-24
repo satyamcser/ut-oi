@@ -1,5 +1,6 @@
 import type { BackgroundId, BadgeId, EggId, GameId, PieceId, Reaction, Role, StickerId, ZoneId } from '../content/ids'
 import type { CafeColor, MomentType, SceneId, StoryMode } from '../content/moments'
+import type { AskKind } from '../content/questions'
 
 export interface AvatarConfig {
   hair: number // 0..3 style
@@ -182,3 +183,59 @@ export interface ScoreResult {
 }
 
 export type SyncState = { kind: 'demo' } | { kind: 'online'; lastSynced: number | null } | { kind: 'offline'; lastSynced: number | null }
+
+/** One person's answer to one day's question. It keeps the question's own words, so old days still read well. */
+export interface DailyAnswer {
+  uid: string
+  day: string // YYYY-MM-DD, a game day (see utils/couple.ts)
+  kind: AskKind
+  question: string
+  answer: string
+  guess: string // what they think the other person picked; '' unless kind is 'guess'
+  correct: boolean // quiz only
+  photo: boolean // shared a photo of the day too
+}
+
+/** The dates that matter to the two of them. They live only in the private database. */
+export interface CoupleDates {
+  since: string // YYYY-MM-DD or ''
+  dates: { name: string; date: string }[]
+}
+
+export type MessageKind = 'text' | 'photo' | 'gif' | 'sticker' | 'voice' | 'video'
+export interface MessageInput {
+  kind: MessageKind
+  text: string
+  /** A sticker id or a GIPHY address. */
+  ref: string
+  w: number
+  h: number
+  secs: number
+  replyTo: string
+}
+export interface ChatMessage extends MessageInput {
+  id: string
+  uid: string
+  mime: string
+  size: number
+  /** How many media/{id}_n pieces the file was split into. */
+  parts: number
+  reactions: Record<string, string>
+  createdAt: number | null
+  pending: boolean
+}
+/** Read, active and typing times of one person, in ms (0 = never). */
+export interface ChatState {
+  readAt: number
+  activeAt: number
+  typingAt: number
+}
+export interface PushSub {
+  endpoint: string
+  p256dh: string
+  auth: string
+}
+export interface SimbaTurn {
+  who: 'me' | 'simba'
+  text: string
+}

@@ -1,7 +1,8 @@
 // What the other person did, as short lines for notifications. Pure (unit-tested).
 // The lines never quote what was written: they can appear on a locked screen.
 import { isExpired } from '../content/moments'
-import type { CafeBoard, FriendlyChallenge, LanguageChallenge, Moment, Postcard, Reply, ScoreDoc, Story } from '../models/types'
+import { gameDay } from './couple'
+import type { CafeBoard, ChatMessage, DailyAnswer, FriendlyChallenge, LanguageChallenge, Moment, Postcard, Reply, ScoreDoc, Story } from '../models/types'
 
 export interface NewsItem {
   id: string
@@ -17,6 +18,9 @@ export interface NewsSource {
   stories: Story[]
   scores: ScoreDoc[]
   cafe: CafeBoard | null
+  daily: DailyAnswer[]
+  /** Chat messages I haven't seen yet. */
+  unseen: ChatMessage[]
 }
 
 export function partnerNews(w: NewsSource, uid: string, who: string): NewsItem[] {
@@ -42,6 +46,11 @@ export function partnerNews(w: NewsSource, uid: string, who: string): NewsItem[]
   for (const s of w.stories) s.lines.forEach((l, i) => l.uid !== uid && add(`story:${s.id}:${i}`, 'added a line to a story'))
   for (const s of w.scores) if (s.uid !== uid) add(`score:${s.gameId}:${s.bestScore}`, 'has a new best score')
   if (w.cafe?.updatedBy && w.cafe.updatedBy !== uid) add(`cafe:${w.cafe.updatedAt}`, 'changed something at your café')
+  // only today's, so years of answers never crowd out the rest
+  const theirs = w.daily.find((a) => a.uid !== uid && a.day === gameDay())
+  if (theirs) add(`daily:${theirs.day}`, 'answered today’s question')
+  if (theirs?.photo) add(`dayphoto:${theirs.day}`, 'added a photo of the day')
+  for (const m of w.unseen) add(`msg:${m.id}`, 'sent you a message')
   return out
 }
 

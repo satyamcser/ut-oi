@@ -18,6 +18,7 @@ import { useSettings } from '../hooks/useSettings'
 import { nameOf, useWorld } from '../hooks/useWorld'
 import type { AvatarConfig, Moment } from '../models/types'
 import { DEFAULT_AVATAR } from './AvatarEditor'
+import { DatesPanel, SimbaChat, TodayPanel } from './Couple'
 import { CafeBoardPanel, EXTRAS, MiniStory, PhotoCorner, QuestionJar, type Extra } from './Together'
 import { Sheet, timeAgo } from './ui'
 import '../styles/littleworld.css'
@@ -527,8 +528,8 @@ const store = {
   },
 }
 
-export function LittleWorld({ onClose, onSettings, initialScene }: { onClose: () => void; onSettings: () => void; initialScene?: SceneId }) {
-  const { backend, user, role, me, partner, partnerUid, moments, extrasError } = useWorld()
+export function LittleWorld({ onClose, onSettings, initialScene, initialExtra }: { onClose: () => void; onSettings: () => void; initialScene?: SceneId; initialExtra?: Extra }) {
+  const { backend, user, role, me, partner, partnerUid, moments, extrasError, coupleOff } = useWorld()
   const { toast, play: sfx, reduced } = useSettings()
   const avatars = useAvatars()
   const news = useMomentNews()
@@ -540,7 +541,7 @@ export function LittleWorld({ onClose, onSettings, initialScene }: { onClose: ()
   const [busy, setBusy] = useState(false)
   const [simba, setSimba] = useState<string | null>(null)
   const [intro, setIntro] = useState(() => !store.get(INTRO_KEY))
-  const [extra, setExtra] = useState<Extra | null>(null)
+  const [extra, setExtra] = useState<Extra | null>(initialExtra ?? null)
   const simbaTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const stageRef = useRef<HTMLDivElement>(null)
 
@@ -677,8 +678,14 @@ export function LittleWorld({ onClose, onSettings, initialScene }: { onClose: ()
           <button className="btn btn-small lw-back" onClick={() => setExtra(null)} data-autofocus>
             ← Back to Our Little World
           </button>
-          {extrasError ? (
+          {(extra === 'today' || extra === 'dates' ? coupleOff : extra !== 'simba' && extrasError) ? (
             <p className="lw-note">This is resting for now — the private database needs its rules update.</p>
+          ) : extra === 'today' ? (
+            <TodayPanel onPhotos={() => setExtra('photos')} />
+          ) : extra === 'dates' ? (
+            <DatesPanel />
+          ) : extra === 'simba' ? (
+            <SimbaChat />
           ) : extra === 'jar' ? (
             <QuestionJar />
           ) : extra === 'story' ? (

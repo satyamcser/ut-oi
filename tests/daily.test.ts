@@ -1,11 +1,46 @@
 import { describe, expect, it } from 'vitest'
 import data from '../src/content/daily.json'
-import { dailyFrom, dailyNews, dailyProps, todaysSurprise, type DailyDay } from '../src/content/daily'
+import { askFor, dailyFrom, dailyNews, dailyProps, todaysSurprise, type DailyDay } from '../src/content/daily'
+import { ASK_LIMITS, QUESTIONS, type Ask } from '../src/content/questions'
 import { buildHanoiMap, DAILY_SPOTS } from '../src/game/map/hanoiMap'
 import { findPath } from '../src/game/systems/movement'
 
 const days = data.days as unknown as DailyDay[]
 const day = (date: string, extra: Partial<DailyDay> = {}): DailyDay => ({ date, from: 'cat', lines: [date], ...extra })
+
+const checkAsk = (a: Ask) => {
+  expect(Object.keys(a).filter((k) => !['kind', 'q', 'options', 'answer'].includes(k)), a.q).toEqual([])
+  expect(['open', 'guess', 'quiz'], a.q).toContain(a.kind)
+  expect(a.q.trim().length, a.q).toBeGreaterThan(5)
+  for (const t of [a.q, ...(a.options ?? [])]) expect(t, a.q).not.toMatch(/Satyam|https?:|www\.|[<>{}]/i)
+  expect(a.q.length, a.q).toBeLessThanOrEqual(ASK_LIMITS.question)
+  if (a.kind === 'open') expect(a.options, a.q).toBeUndefined()
+  else {
+    expect(a.options!.length, a.q).toBeGreaterThanOrEqual(2)
+    expect(a.options!.length, a.q).toBeLessThanOrEqual(4)
+    expect(new Set(a.options).size, a.q).toBe(a.options!.length)
+    for (const o of a.options!) expect(o.trim().length > 0 && o.length <= ASK_LIMITS.option, `${a.q}: ${o}`).toBe(true)
+  }
+  if (a.kind === 'quiz') expect(a.options![a.answer!], a.q).toBeDefined()
+  else expect(a.answer, a.q).toBeUndefined()
+}
+
+describe('daily question', () => {
+  it('every question is complete and short', () => {
+    QUESTIONS.forEach(checkAsk)
+    for (const d of days) if (d.ask) checkAsk(d.ask)
+    expect(new Set(QUESTIONS.map((q) => q.q)).size).toBe(QUESTIONS.length)
+  })
+
+  it('a new question belongs to the next day, and a missed update falls back to the list', () => {
+    const ask: Ask = { kind: 'open', q: 'A brand new question?' }
+    const list = [day('2027-01-01', { ask })]
+    expect(askFor('2027-01-02', list)).toBe(ask)
+    expect(QUESTIONS).toContain(askFor('2027-01-01', list))
+    expect(QUESTIONS).toContain(askFor('2027-01-03', list))
+    expect(askFor('2027-01-03', list)).not.toBe(askFor('2027-01-04', list))
+  })
+})
 
 describe('daily surprises', () => {
   it('has one valid entry per date, oldest first', () => {
@@ -18,7 +53,7 @@ describe('daily surprises', () => {
 
   it('every entry is short, complete and never speaks as Satyam or Út', () => {
     for (const d of days) {
-      expect(Object.keys(d).filter((k) => !['date', 'from', 'item', 'lines', 'note', 'prop'].includes(k)), d.date).toEqual([])
+      expect(Object.keys(d).filter((k) => !['date', 'from', 'item', 'lines', 'note', 'prop', 'ask'].includes(k)), d.date).toEqual([])
       expect(['seller', 'cat', 'simba', 'chalkboard'], d.date).toContain(d.from)
       if (d.from === 'seller') expect(d.item, d.date).toMatch(/^\p{Extended_Pictographic}\uFE0F?$/u)
       expect(d.lines.length, d.date).toBeGreaterThanOrEqual(1)

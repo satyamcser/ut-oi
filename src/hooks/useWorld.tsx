@@ -3,6 +3,8 @@ import type { BadgeId, EggId, GameId, PieceId, Role, ZoneId } from '../content/i
 import { friendlyError, type Backend } from '../data/backend'
 import type {
   AuthUser,
+  CoupleDates,
+  DailyAnswer,
   FriendlyChallenge,
   LanguageChallenge,
   CafeBoard,
@@ -36,6 +38,10 @@ interface WorldValue {
   replies: Reply[]
   stories: Story[]
   cafe: CafeBoard | null
+  daily: DailyAnswer[]
+  couple: CoupleDates | null
+  /** The daily question and special dates can't sync (the rules are older than the game). */
+  coupleOff: boolean
   /** Set when the newer shared features (moments, replies) can't sync. */
   extrasError: string | null
   sync: SyncState
@@ -63,6 +69,9 @@ export function WorldProvider({ backend, children }: { backend: Backend; childre
   const [replies, setReplies] = useState<Reply[]>([])
   const [stories, setStories] = useState<Story[]>([])
   const [cafe, setCafe] = useState<CafeBoard | null>(null)
+  const [daily, setDaily] = useState<DailyAnswer[]>([])
+  const [couple, setCouple] = useState<CoupleDates | null>(null)
+  const [coupleOff, setCoupleOff] = useState(false)
   const [extrasError, setExtrasError] = useState<string | null>(null)
   const [sync, setSync] = useState<SyncState>({ kind: backend.mode === 'demo' ? 'demo' : 'online', lastSynced: null } as SyncState)
   const [error, setError] = useState<string | null>(null)
@@ -102,6 +111,12 @@ export function WorldProvider({ backend, children }: { backend: Backend; childre
       replies: setReplies,
       stories: setStories,
       cafe: setCafe,
+      daily: (l) => {
+        setDaily(l)
+        setCoupleOff(false)
+      },
+      couple: setCouple,
+      coupleError: () => setCoupleOff(true),
       extrasError: setExtrasError,
       sync: setSync,
       error: (m) => {
@@ -182,6 +197,9 @@ export function WorldProvider({ backend, children }: { backend: Backend; childre
     replies,
     stories,
     cafe,
+    daily,
+    couple,
+    coupleOff,
     extrasError,
     sync,
     error,

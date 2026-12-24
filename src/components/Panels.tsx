@@ -8,7 +8,8 @@ import { LETTER } from '../content/letter'
 import { SCORECARD } from '../content/moments'
 import { GLOSSARY } from '../content/phrases'
 import { friendlyError } from '../data/backend'
-import { turnOnNotifications } from '../hooks/useNotifications'
+import { leavePush, turnOnNotifications } from '../hooks/useNotifications'
+import { useChat } from '../hooks/useChat'
 import { useSettings } from '../hooks/useSettings'
 import { useWorld } from '../hooks/useWorld'
 import { PetPortrait } from './Passport'
@@ -258,10 +259,11 @@ export function ZonePanel({
 /**
  * Downloads everything the two of you share as one JSON file. Read-only: it
  * writes nothing to the database. Photos: the most recent 30 (what the photo
- * corner loads).
+ * corner loads). Chat: the messages loaded so far, without their files.
  */
 function BackupButton() {
   const w = useWorld()
+  const { messages } = useChat()
   const { toast } = useSettings()
   const [busy, setBusy] = useState(false)
   const run = async () => {
@@ -293,6 +295,9 @@ function BackupButton() {
         moments: w.moments,
         stories: w.stories,
         cafeBoard: w.cafe,
+        daily: w.daily,
+        specialDates: w.couple,
+        chat: messages,
         languageChallenges: w.langs,
         friendlyChallenges: w.friendly,
         sharedWorld: w.world,
@@ -481,13 +486,17 @@ export function SettingsPanel({
       <p className="disclaimer">{DISCLAIMER}</p>
       <div className="pinned">
         <strong>🔔 Notifications</strong>
-        <span>Hear about everything {other} does here: postcards, lanterns, replies, reactions, moments, stories, games, the café and walking together.</span>
+        <span>Hear about everything {other} does here: chat messages, today’s question, photos, postcards, lanterns, replies, reactions, moments, stories, games, the café and walking together.</span>
         <button
           className={`btn ${settings.notify ? '' : 'btn-primary'}`}
           disabled={notifyBusy}
           onClick={async () => {
-            if (settings.notify) return setSettings({ notify: false })
             setNotifyBusy(true)
+            if (settings.notify) {
+              if (user) await leavePush(backend, user.uid)
+              setNotifyBusy(false)
+              return setSettings({ notify: false })
+            }
             const problem = await turnOnNotifications()
             setNotifyBusy(false)
             if (problem) toast(problem, 'error')
@@ -496,7 +505,7 @@ export function SettingsPanel({
         >
           {settings.notify ? 'Turn off notifications' : 'Turn on notifications'}
         </button>
-        <span className="fine">They arrive while the game is open or resting in the background. If it was closed, you’ll hear what’s new when you open it.</span>
+        <span className="fine">{backend.pushUrl ? 'They arrive even when the game is closed. They say who wrote, never what.' : 'They arrive while the game is open or resting in the background. If it was closed, you’ll hear what’s new when you open it.'}</span>
       </div>
       <label className="toggle">
         <input type="checkbox" checked={settings.sound} onChange={(e) => setSettings({ sound: e.target.checked })} /> Sound effects (tiny original blips, with captions)
@@ -600,16 +609,17 @@ export function SettingsPanel({
 
       <h3>About this little world</h3>
       <ul className="controls">
-        <li>A small private web game made by Satyam, just for the two of you. No ads, no downloads, no tracking, no extra permissions.</li>
-        <li>It runs entirely in this browser tab. The only outside services are GitHub Pages (hosts the page), Google Fonts (the two typefaces) and Google Firebase (sign-in and the private shared data).</li>
+        <li>A small private web game made by Satyam, just for the two of you. No ads, no downloads, no tracking.</li>
+        <li>It runs entirely in this browser tab. The only outside services are GitHub Pages (hosts the page), Google Fonts (the two typefaces) and Google Firebase (sign-in and the private shared data). If you use them: GIPHY gets the words you search GIFs with, Google’s AI gets what you write to Simba, and Cloudflare passes on phone alerts (who wrote, never what).</li>
         <li>In Our Little World, every shared moment is an invitation. Saying “maybe another time” is always fine, and nothing in the game is a real-life promise.</li>
       </ul>
 
       <h3>Your data</h3>
       <ul className="controls">
-        <li>Saved for both of you to see: avatar, best scores, shared postcards, replies, reactions, questions, challenges, Our Little World invitations, stories, the café board, and any photo stories you choose to share (resized on your device, location data removed).</li>
+        <li>Saved for both of you to see: avatar, best scores, shared postcards, replies, reactions, questions, challenges, Our Little World invitations, stories, the café board, daily answers, special dates, photos of the day, and the chat with its photos, voice messages and videos (resized on your device; photos lose their location data).</li>
         <li>Saved only on this device: sound/motion settings and “just for me” postcards.</li>
-        <li>Never collected automatically: location, contacts, camera, microphone, online status or visit times.</li>
+        <li>Never collected automatically: location, contacts, camera or microphone (voice messages record only while you see the red dot).</li>
+        <li>The chat shows the other person when you are in it, typing, and what you have seen. The rest of the game doesn’t.</li>
         <li>
           Connection:{' '}
           {sync.kind === 'demo' ? 'demo — nothing leaves this tab' : sync.kind === 'offline' ? 'offline — changes wait until you’re back' : `online · last synced ${timeAgo(sync.lastSynced)}`}
@@ -635,7 +645,7 @@ export function SettingsPanel({
         >
           Delete all my postcards
         </button>
-        <button className="btn" onClick={() => void backend.signOut()}>
+        <button className="btn" onClick={() => void (user ? leavePush(backend, user.uid) : Promise.resolve()).finally(() => backend.signOut())}>
           {backend.mode === 'demo' ? 'Leave the demo' : 'Sign out'}
         </button>
       </div>

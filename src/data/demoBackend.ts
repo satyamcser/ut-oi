@@ -3,7 +3,8 @@
 // It applies the same ownership rules as firestore.rules so the UI behaves the same.
 import { ARTIFACT_FOR, LIMITS, MAX_SCORE, type GameId, type Role } from '../content/ids'
 import { CAFE_COLORS, CAFE_LIMITS, isExpired, momentDef, MOMENT_LIMITS, PHOTO_LIMITS, STORY_LIMITS, STORY_MODES } from '../content/moments'
-import type { AuthUser, CafeBoard, FriendlyChallenge, LanguageChallenge, Moment, PhotoStory, PlayerDoc, Postcard, Presence, Reply, ScoreDoc, Story } from '../models/types'
+import { gameDay } from '../utils/couple'
+import type { AuthUser, CafeBoard, ChatMessage, ChatState, CoupleDates, DailyAnswer, FriendlyChallenge, LanguageChallenge, Moment, PhotoStory, PlayerDoc, Postcard, Presence, Reply, ScoreDoc, Story } from '../models/types'
 import type { Backend, WatchHandlers } from './backend'
 
 export const DEMO_UIDS: Record<Role, string> = { satyam: 'demo-satyam', ut: 'demo-ut' }
@@ -27,6 +28,13 @@ export function createDemoBackend(): Backend {
   let cafe: CafeBoard | null = null
   let photos: PhotoStory[] = []
   const photoWatchers = new Set<(l: PhotoStory[]) => void>()
+  let daily: DailyAnswer[] = []
+  let couple: CoupleDates | null = null
+  let messages: ChatMessage[] = []
+  const media = new Map<string, Blob>()
+  const chatStates = new Map<string, ChatState>()
+  const chatWatchers = new Set<() => void>()
+  const emitChat = () => chatWatchers.forEach((w) => w())
   const presence = new Map<string, Presence>()
   const presenceWatchers = new Set<() => void>()
   const emitPhotos = () => photoWatchers.forEach((w) => w([...photos]))
@@ -44,6 +52,8 @@ export function createDemoBackend(): Backend {
       h.replies([...replies])
       h.stories(stories.map((s) => ({ ...s, lines: [...s.lines] })))
       h.cafe(cafe ? { ...cafe, dishes: [...cafe.dishes] } : null)
+      h.daily([...daily])
+      h.couple(couple)
       h.sync({ kind: 'demo' })
     }
   }
@@ -310,6 +320,26 @@ export function createDemoBackend(): Backend {
       emit()
     },
 
+    async answerDaily(uid, a) {
+      await tick()
+      if (uid !== me() || a.day !== gameDay() || daily.some((d) => d.uid === uid && d.day === a.day)) throw new Error('permission-denied')
+      checkText(a.answer, 300, 1)
+      daily = [{ uid, ...a, photo: false }, ...daily]
+      emit()
+    },
+    async markDailyPhoto(uid, day) {
+      await tick()
+      if (uid !== me()) throw new Error('permission-denied')
+      daily = daily.map((d) => (d.uid === uid && d.day === day ? { ...d, photo: true } : d))
+      emit()
+    },
+    async saveCouple(_uid, dates) {
+      await tick()
+      me()
+      couple = dates
+      emit()
+    },
+
     watchPhotos(cb) {
       photoWatchers.add(cb)
       setTimeout(() => cb([...photos]), 0)
@@ -344,6 +374,69 @@ export function createDemoBackend(): Backend {
       if (uid !== me()) throw new Error('permission-denied')
       presence.set(uid, { ...p, updatedAt: Date.now() })
       presenceWatchers.forEach((w) => w())
+    },
+
+    // ------------------------------------------------------------ private chat
+    watchMessages(count, cb) {
+      const fn = () => cb(messages.slice(-count))
+      chatWatchers.add(fn)
+      setTimeout(fn, 0)
+      return () => chatWatchers.delete(fn)
+    },
+    async sendMessage(uid, input, file) {
+      await tick()
+      if (uid !== me()) throw new Error('permission-denied')
+      checkText(input.text, 2000, input.kind === 'text' ? 1 : 0)
+      const mid = id()
+      if (file) media.set(mid, file)
+      messages = [...messages, { id: mid, uid, ...input, mime: file?.type ?? '', size: file?.size ?? 0, parts: file ? 1 : 0, reactions: {}, createdAt: Date.now(), pending: false }]
+      emitChat()
+    },
+    async reactMessage(uid, mid, emoji) {
+      if (uid !== me()) throw new Error('permission-denied')
+      messages = messages.map((m) => {
+        if (m.id !== mid) return m
+        const reactions = { ...m.reactions }
+        if (emoji) reactions[uid] = emoji
+        else delete reactions[uid]
+        return { ...m, reactions }
+      })
+      emitChat()
+    },
+    async deleteMessage(m) {
+      if (m.uid !== me()) throw new Error('permission-denied')
+      messages = messages.filter((x) => x.id !== m.id)
+      media.delete(m.id)
+      emitChat()
+    },
+    async loadMedia(m) {
+      const b = media.get(m.id)
+      if (!b) throw new Error('This file is no longer there.')
+      return b
+    },
+    async mediaUsed() {
+      return messages.reduce((n, m) => n + m.size, 0)
+    },
+    watchChatState(uid, cb) {
+      const fn = () => cb(chatStates.get(uid) ?? { readAt: 0, activeAt: 0, typingAt: 0 })
+      chatWatchers.add(fn)
+      setTimeout(fn, 0)
+      return () => chatWatchers.delete(fn)
+    },
+    async touchChat(uid, what) {
+      const now = Date.now()
+      const s = chatStates.get(uid) ?? { readAt: 0, activeAt: 0, typingAt: 0 }
+      chatStates.set(uid, what === 'away' ? { ...s, activeAt: 0, typingAt: 0 } : { readAt: what === 'read' ? now : s.readAt, activeAt: now, typingAt: what === 'typing' ? now : s.typingAt })
+      emitChat()
+    },
+
+    pushUrl: null,
+    async savePush() {
+      /* the demo never sends alerts */
+    },
+    async askSimba() {
+      await tick()
+      return 'WOOF! (In the demo I only know this one trick. In the real game we can talk.)'
     },
 
     async deleteReply(rid) {

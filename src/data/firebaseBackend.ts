@@ -5,11 +5,15 @@ import { initializeApp } from 'firebase/app'
 import { getAuth, onAuthStateChanged, sendPasswordResetEmail, signInWithEmailAndPassword, signOut } from 'firebase/auth'
 import {
   addDoc,
+  Bytes,
   collection,
   deleteDoc,
   deleteField,
   doc,
   FieldPath,
+  getAggregateFromServer,
+  getDoc,
+  getDocFromCache,
   getDocs,
   initializeFirestore,
   limit,
@@ -21,6 +25,7 @@ import {
   runTransaction,
   serverTimestamp,
   setDoc,
+  sum,
   Timestamp,
   updateDoc,
   where,
@@ -30,12 +35,30 @@ import {
 } from 'firebase/firestore'
 import { ARTIFACT_FOR, type BackgroundId, type BadgeId, type EggId, type GameId, type PieceId, type Reaction, type StickerId, type ZoneId } from '../content/ids'
 import type { CafeColor, MomentType, SceneId, StoryMode } from '../content/moments'
-import type { FriendlyChallenge, LanguageChallenge, Moment, Postcard, Presence, Reply, ScoreDoc, Story } from '../models/types'
+import type { ChatMessage, DailyAnswer, FriendlyChallenge, LanguageChallenge, Moment, Postcard, Presence, PushSub, Reply, ScoreDoc, Story } from '../models/types'
 import { friendlyError, type Backend } from './backend'
-import { firebaseConfig, roleFromUid } from './config'
+import { firebaseConfig, PLAYER_UIDS, PUSH_URL, RECAPTCHA_KEY, roleFromUid } from './config'
 
 const ms = (v: unknown): number | null => (v instanceof Timestamp ? v.toMillis() : null)
 const arr = <T>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : [])
+
+const PART = 900_000 // a Firestore document holds at most 1 MiB
+/** Free space for chat photos, voice notes and videos: leaves room for everything else in the 1 GB. */
+export const CHAT_SPACE = 700_000_000
+/** What the other phone hears about, and the word public/sw.js turns into a sentence. */
+const ALERTS: Partial<Record<keyof Backend, string>> = {
+  addPostcard: 'postcard',
+  addReply: 'reply',
+  addLanguageChallenge: 'question',
+  addFriendlyChallenge: 'challenge',
+  inviteMoment: 'moment',
+  answerMoment: 'answer',
+  startStory: 'story',
+  addStoryLine: 'story',
+  saveCafe: 'cafe',
+  answerDaily: 'daily',
+  addPhoto: 'dayphoto',
+}
 
 export function createFirebaseBackend(): Backend {
   const app = initializeApp(firebaseConfig)
@@ -43,7 +66,27 @@ export function createFirebaseBackend(): Backend {
   // Local cache keeps the world on refresh and while briefly offline.
   const db = initializeFirestore(app, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) })
 
-  return {
+  /** Asks the little alert helper (tools/push/worker.js) to buzz the other phone. Never blocks or fails the action itself. */
+  const alertOther = async (what: string) => {
+    const u = auth.currentUser
+    if (!PUSH_URL || !u) return
+    const mine = roleFromUid(u.uid)
+    if (!mine) return
+    try {
+      await fetch(PUSH_URL, {
+        method: 'POST',
+        keepalive: true,
+        headers: { authorization: `Bearer ${await u.getIdToken()}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ to: PLAYER_UIDS[mine === 'ut' ? 'satyam' : 'ut'], who: mine === 'ut' ? 'Út' : 'Satyam', what }),
+      })
+    } catch {
+      /* the message itself is already saved */
+    }
+  }
+  let used: number | null = null
+  const mediaUsed = async () => (used ??= Number((await getAggregateFromServer(collection(db, 'messages'), { total: sum('size') })).data().total) || 0)
+
+  const api: Backend = {
     mode: 'firebase',
 
     onAuth(cb) {
@@ -201,6 +244,25 @@ export function createFirebaseBackend(): Backend {
               : null,
           )
         }, (e) => h.extrasError(friendlyError(e))),
+        // Two small entries a day; 2000 covers almost three years of streaks.
+        onSnapshot(query(collection(db, 'daily'), orderBy('day', 'desc'), limit(2000)), (snap) => {
+          h.daily(
+            list(snap).map(({ data }) => ({
+              uid: data.uid,
+              day: String(data.day ?? ''),
+              kind: data.kind,
+              question: String(data.question ?? ''),
+              answer: String(data.answer ?? ''),
+              guess: String(data.guess ?? ''),
+              correct: data.correct === true,
+              photo: data.photo === true,
+            }) as DailyAnswer),
+          )
+        }, (e) => h.coupleError(friendlyError(e))),
+        onSnapshot(doc(db, 'couple', 'main'), (snap) => {
+          const d = snap.data()
+          h.couple(d ? { since: String(d.since ?? ''), dates: arr<{ name: string; date: string }>(d.dates) } : null)
+        }, (e) => h.coupleError(friendlyError(e))),
       ]
       const onLine = () => h.sync({ kind: navigator.onLine ? 'online' : 'offline', lastSynced })
       window.addEventListener('online', onLine)
@@ -389,9 +451,19 @@ export function createFirebaseBackend(): Backend {
       await setDoc(doc(db, 'cafeBoard', 'main'), { ...board, updatedBy: uid, updatedAt: serverTimestamp() })
     },
 
-    watchPhotos(cb, onError) {
+    async answerDaily(uid, a) {
+      await setDoc(doc(db, 'daily', `${a.day}_${uid}`), { uid, ...a, photo: false, createdAt: serverTimestamp() })
+    },
+    async markDailyPhoto(uid, day) {
+      await updateDoc(doc(db, 'daily', `${day}_${uid}`), { photo: true })
+    },
+    async saveCouple(uid, dates) {
+      await setDoc(doc(db, 'couple', 'main'), { ...dates, updatedBy: uid, updatedAt: serverTimestamp() })
+    },
+
+    watchPhotos(cb, onError, count = 30) {
       return onSnapshot(
-        query(collection(db, 'photos'), orderBy('createdAt', 'desc'), limit(30)),
+        query(collection(db, 'photos'), orderBy('createdAt', 'desc'), limit(count)),
         { includeMetadataChanges: true },
         (snap) =>
           cb(
@@ -464,5 +536,116 @@ export function createFirebaseBackend(): Backend {
     async setPresence(uid, p) {
       await setDoc(doc(db, 'presence', uid), { ...p, updatedAt: serverTimestamp() })
     },
+
+    // ------------------------------------------------------------ private chat
+    watchMessages(count, cb, onError) {
+      return onSnapshot(
+        query(collection(db, 'messages'), orderBy('createdAt', 'desc'), limit(count)),
+        { includeMetadataChanges: true },
+        (snap) =>
+          cb(
+            snap.docs
+              .map((d) => {
+                const data = d.data({ serverTimestamps: 'estimate' })
+                return {
+                  id: d.id,
+                  uid: data.uid,
+                  kind: data.kind,
+                  text: String(data.text ?? ''),
+                  ref: String(data.ref ?? ''),
+                  mime: String(data.mime ?? ''),
+                  size: Number(data.size ?? 0),
+                  parts: Number(data.parts ?? 0),
+                  w: Number(data.w ?? 0),
+                  h: Number(data.h ?? 0),
+                  secs: Number(data.secs ?? 0),
+                  replyTo: String(data.replyTo ?? ''),
+                  reactions: (data.reactions ?? {}) as Record<string, string>,
+                  createdAt: ms(data.createdAt),
+                  pending: d.metadata.hasPendingWrites,
+                } as ChatMessage
+              })
+              .reverse(),
+          ),
+        (e) => onError(friendlyError(e)),
+      )
+    },
+    async sendMessage(uid, input, media, quiet) {
+      const ref = doc(collection(db, 'messages'))
+      const bytes = media ? new Uint8Array(await media.arrayBuffer()) : null
+      const parts = bytes ? Math.ceil(bytes.length / PART) : 0
+      if (bytes) {
+        if ((await mediaUsed()) + bytes.length > CHAT_SPACE) throw new Error('The space for photos and videos is full. Delete some old ones first (ⓘ at the top of the chat).')
+        // The pieces go first, so the other person never sees a message that can't open yet.
+        for (let i = 0; i < parts; i++)
+          await setDoc(doc(db, 'media', `${ref.id}_${i}`), { uid, data: Bytes.fromUint8Array(bytes.slice(i * PART, (i + 1) * PART)), createdAt: serverTimestamp() })
+      }
+      await setDoc(ref, { uid, ...input, mime: (media?.type ?? '').slice(0, 60), size: bytes?.length ?? 0, parts, reactions: {}, createdAt: serverTimestamp() })
+      if (bytes && used !== null) used += bytes.length
+      if (!quiet) void alertOther(input.kind)
+    },
+    async reactMessage(uid, id, emoji) {
+      await updateDoc(doc(db, 'messages', id), new FieldPath('reactions', uid), emoji ?? deleteField())
+    },
+    async deleteMessage(m) {
+      const batch = writeBatch(db)
+      batch.delete(doc(db, 'messages', m.id))
+      for (let i = 0; i < m.parts; i++) batch.delete(doc(db, 'media', `${m.id}_${i}`))
+      await batch.commit()
+      if (used !== null) used -= m.size
+    },
+    async loadMedia(m) {
+      const pieces = await Promise.all(
+        Array.from({ length: m.parts }, async (_, i) => {
+          const ref = doc(db, 'media', `${m.id}_${i}`)
+          // Already on this device? Then don't download it again.
+          const snap = await getDocFromCache(ref).catch(() => getDoc(ref))
+          const data = snap.data()?.data as Bytes | undefined
+          if (!data) throw new Error('This file is no longer there.')
+          return data.toUint8Array() as Uint8Array<ArrayBuffer>
+        }),
+      )
+      return new Blob(pieces, { type: m.mime })
+    },
+    mediaUsed,
+    watchChatState(uid, cb) {
+      return onSnapshot(
+        doc(db, 'chatState', uid),
+        (snap) => {
+          const d = snap.data({ serverTimestamps: 'estimate' })
+          cb({ readAt: ms(d?.readAt) ?? 0, activeAt: ms(d?.activeAt) ?? 0, typingAt: ms(d?.typingAt) ?? 0 })
+        },
+        () => undefined,
+      )
+    },
+    async touchChat(uid, what) {
+      const now = serverTimestamp()
+      const never = Timestamp.fromMillis(0)
+      const patch = { read: { readAt: now, activeAt: now }, active: { activeAt: now }, typing: { typingAt: now, activeAt: now }, away: { activeAt: never, typingAt: never } }[what]
+      await setDoc(doc(db, 'chatState', uid), patch, { merge: true })
+    },
+
+    pushUrl: PUSH_URL || null,
+    async savePush(uid, sub, on) {
+      const ref = doc(db, 'push', uid)
+      await runTransaction(db, async (tx) => {
+        const others = arr<PushSub>((await tx.get(ref)).data()?.subs).filter((s) => s.endpoint !== sub.endpoint)
+        tx.set(ref, { subs: on ? [sub, ...others].slice(0, 5) : others })
+      })
+    },
+
+    askSimba: RECAPTCHA_KEY ? async (turns, text) => (await import('./simbaChat')).askSimba(turns, text) : null,
   }
+
+  for (const [name, what] of Object.entries(ALERTS)) {
+    const act = api[name as 'addPostcard'] as (...args: unknown[]) => Promise<unknown>
+    Object.assign(api, {
+      [name]: async (...args: unknown[]) => {
+        const r = await act(...args)
+        void alertOther(what)
+        return r
+      },
+    })
+  }
+  return api
 }
